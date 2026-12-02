@@ -7,12 +7,14 @@ from database import Base, engine, AsyncSessionLocal
 
 from authentication.models.models import User, seed_demo_users_if_needed  # noqa: F401
 from propertyRegistration.models.property import Property  # noqa: F401
+from auditHistory.models.audit import AuditEventRecord, OwnershipHistoryRecord  # noqa: F401
 
 from documentVerification.routers.verification_router import (
     router as document_router,
 )
 from authentication.router.router import auth_router, user_router
 from propertyRegistration.api.routers.properties import router as property_router
+from auditHistory.routers.audit_router import router as audit_router
 
 
 @asynccontextmanager
@@ -61,6 +63,8 @@ app.include_router(auth_router, prefix="/api/v1")
 app.include_router(user_router, prefix="/api/v1")
 
 app.include_router(property_router, prefix="/api/v1")
+
+app.include_router(audit_router, prefix="/api/v1")
 
 
 @app.get("/")

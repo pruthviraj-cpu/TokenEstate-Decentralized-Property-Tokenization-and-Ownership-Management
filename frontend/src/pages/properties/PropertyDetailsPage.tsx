@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { propertyService } from '../../services/blockchain/propertyService';
 import { auditService } from '../../services/blockchain/auditService';
 import { useWallet } from '../../context/WalletContext';
-import type { Property, AuditEvent, PropertyDocument } from '../../types';
+import type { Property, AuditEvent, OwnershipRecord, PropertyDocument } from '../../types';
 import { PropertyHeader } from '../../components/property/PropertyHeader';
 import { PropertyDetails } from '../../components/property/PropertyDetails';
 import { PropertyDocuments } from '../../components/property/PropertyDocuments';
@@ -31,12 +31,27 @@ import { APP_CONFIG } from '../../constants';
 export const PropertyDetailsPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const { role, wallet } = useWallet();
+
+  const resolveInitialTab = () => {
+    if (location.pathname.endsWith('/ownership')) return 'ownership';
+    if (location.pathname.endsWith('/documents')) return 'documents';
+    if (location.pathname.endsWith('/timeline')) return 'timeline';
+    if (location.pathname.endsWith('/transactions')) return 'verification';
+    return 'overview';
+  };
 
   const [property, setProperty] = useState<Property | null>(null);
   const [events, setEvents] = useState<AuditEvent[]>([]);
-  const [activeTab, setActiveTab] = useState('overview');
+  const [ownershipHistory, setOwnershipHistory] = useState<OwnershipRecord[]>([]);
+  const [chainContinuityValid, setChainContinuityValid] = useState<boolean>(true);
+  const [activeTab, setActiveTab] = useState(resolveInitialTab);
   const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    setActiveTab(resolveInitialTab());
+  }, [location.pathname]);
 
   const loadData = async () => {
     if (!id) return;
@@ -44,8 +59,10 @@ export const PropertyDetailsPage: React.FC = () => {
     const found = await propertyService.getPropertyById(id);
     if (found) {
       setProperty(found);
-      const evts = auditService.getEventsByProperty(id);
-      setEvents(evts);
+      const timeline = await auditService.fetchPropertyTimeline(found.id);
+      setEvents(timeline.events);
+      setOwnershipHistory(timeline.ownershipHistory);
+      setChainContinuityValid(timeline.chainContinuityValid);
     }
     setIsLoading(false);
   };
@@ -159,7 +176,13 @@ export const PropertyDetailsPage: React.FC = () => {
       {/* Tab Panels */}
       {activeTab === 'overview' && <PropertyDetails property={property} />}
 
-      {activeTab === 'ownership' && <PropertyOwnership property={property} />}
+      {activeTab === 'ownership' && (
+        <PropertyOwnership
+          property={property}
+          ownershipHistory={ownershipHistory}
+          chainContinuityValid={chainContinuityValid}
+        />
+      )}
 
       {activeTab === 'documents' && (
         <PropertyDocuments
@@ -169,7 +192,9 @@ export const PropertyDetailsPage: React.FC = () => {
         />
       )}
 
-      {activeTab === 'timeline' && <PropertyTimeline events={events} />}
+      {activeTab === 'timeline' && (
+        <PropertyTimeline propertyId={property.id} events={events} />
+      )}
 
       {activeTab === 'verification' && (
         <div className="space-y-6">

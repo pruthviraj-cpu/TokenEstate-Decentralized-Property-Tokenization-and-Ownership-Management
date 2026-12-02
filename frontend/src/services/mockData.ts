@@ -1,4 +1,4 @@
-import type { Property, TransferRequest, AuditEvent, BlockchainTx, FraudCheckReport } from '../types';
+import type { Property, TransferRequest, AuditEvent, BlockchainTx, FraudCheckReport, OwnershipRecord } from '../types';
 
 export const INITIAL_PROPERTIES: Property[] = [
   {
@@ -376,4 +376,57 @@ export const FRAUD_CHECKS: Record<string, FraudCheckReport> = {
     conflictDetected: false,
     lastAudited: '2026-03-20T10:00:00Z',
   }
+};
+
+export const INITIAL_OWNERSHIP_HISTORY: Record<string, OwnershipRecord[]> = {
+  'PROP-001': [
+    {
+      id: 'OWN-1001',
+      propertyId: 'PROP-001',
+      sequenceNo: 1,
+      ownerAddress: '0x3B91aF02C4e87dB2104F109c7A8e24F15C901D22',
+      previousOwnerAddress: null,
+      ownerName: 'Suresh Deshmukh (Original Grantor)',
+      transferType: 'INITIAL_REGISTRATION',
+      deedHash: '0x99a18206d87192305ca7b9319de8215984210bc6a9812401827a582ab6182c4',
+      txHash: '0x99a18206d87192305ca7b9319de8215984210bc6a9812401827a582ab6182c4',
+      blockNumber: 14882100,
+      contractAddress: '0x3F95C401fD1865c37E175bB88e6C503e19E923a1',
+      verifiedBy: '0xAB309F14a601569BdB21E885B9E780c109A0191D',
+      acquiredAt: '2025-11-14T09:15:00Z',
+    },
+    {
+      id: 'OWN-1002',
+      propertyId: 'PROP-001',
+      sequenceNo: 2,
+      ownerAddress: '0x7A4F8b2d4A7C159c99Ec1c1106D9412c19e592F1',
+      previousOwnerAddress: '0x3B91aF02C4e87dB2104F109c7A8e24F15C901D22',
+      ownerName: 'Vikramaditya Deshmukh',
+      transferType: 'MINTED_NFT',
+      deedHash: '0x6e78912bc0915ab72109ba471629810afb0231889c1048b172a819c90471b023',
+      txHash: '0x82ab6182c499fe18206d87192305ca7b9319de8215984210bc6a9812401827a5',
+      blockNumber: 14892015,
+      contractAddress: '0x8A791620dd6260079BF849Dc5567aDC3F2FdC318',
+      tokenId: '1042',
+      verifiedBy: '0xAB309F14a601569BdB21E885B9E780c109A0191D',
+      acquiredAt: '2025-11-17T15:45:00Z',
+    },
+  ],
+  'PROP-004': [
+    {
+      id: 'OWN-4001',
+      propertyId: 'PROP-004',
+      sequenceNo: 1,
+      ownerAddress: '0x7A4F8b2d4A7C159c99Ec1c1106D9412c19e592F1',
+      previousOwnerAddress: null,
+      ownerName: 'Vikramaditya Deshmukh (Corporate Title)',
+      transferType: 'INITIAL_REGISTRATION',
+      deedHash: '0x8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918',
+      txHash: '0x5391ab20914bc87129580a1b8745c10294876b5091726a804918e76290141a27',
+      blockNumber: 15214002,
+      contractAddress: '0x3F95C401fD1865c37E175bB88e6C503e19E923a1',
+      verifiedBy: '0xAB309F14a601569BdB21E885B9E780c109A0191D',
+      acquiredAt: '2026-02-15T10:00:00Z',
+    },
+  ],
 };

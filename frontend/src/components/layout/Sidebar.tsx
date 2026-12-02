@@ -13,6 +13,7 @@ import {
   Settings,
   Layers,
   FileSearch,
+  ReceiptText,
 } from 'lucide-react';
 import { useWallet } from '../../context/WalletContext';
 import { useAuth } from '../../context/AuthContext';
@@ -66,6 +67,7 @@ export const Sidebar: React.FC<{ className?: string; onCloseMobile?: () => void 
 
   const verificationItems = [
     { label: 'Document Hash Check', href: '/verification/document', icon: <FileSearch className="w-4 h-4" /> },
+    { label: 'Transaction Ledger', href: '/transactions', icon: <ReceiptText className="w-4 h-4" /> },
     ...(canAudit
       ? [{ label: 'Immutable Audit Trail', href: '/audit', icon: <History className="w-4 h-4" /> }]
       : []),

@@ -125,6 +125,60 @@ export interface AuditEvent {
   blockNumber: number;
   txHash: string;
   details: string;
+  detailsHash?: string;
+  contractAddress?: string;
+  functionName?: string;
+}
+
+export interface OwnershipRecord {
+  id: string;
+  propertyId: string;
+  sequenceNo: number;
+  ownerAddress: string;
+  previousOwnerAddress?: string | null;
+  ownerName?: string | null;
+  transferType: string;
+  deedHash?: string | null;
+  txHash?: string | null;
+  blockNumber?: number | null;
+  contractAddress?: string | null;
+  tokenId?: string | null;
+  agreedPriceINR?: number | null;
+  agreedPriceMATIC?: number | null;
+  verifiedBy?: string | null;
+  acquiredAt: string;
+}
+
+export interface PropertyTimelineData {
+  propertyId: string;
+  currentOwnerAddress?: string | null;
+  ownershipCount: number;
+  eventCount: number;
+  chainContinuityValid: boolean;
+  ownershipHistory: OwnershipRecord[];
+  events: AuditEvent[];
+}
+
+export interface AuditVerificationReport {
+  propertyId: string;
+  verified: boolean;
+  status: string;
+  eventCount: number;
+  ownershipCount: number;
+  eventHashesValid: boolean;
+  ownershipChainValid: boolean;
+  onChainOwnerMatches: boolean | null;
+  onChainOwner?: string | null;
+  recordedCurrentOwner?: string | null;
+  checkedAt: string;
+  eventChecks: {
+    eventCode: string;
+    eventType: string;
+    storedHash: string;
+    recomputedHash: string;
+    matches: boolean;
+  }[];
+  notes: string[];
 }
 
 export interface BlockchainTx {

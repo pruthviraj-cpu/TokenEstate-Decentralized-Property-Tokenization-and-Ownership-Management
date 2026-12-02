@@ -584,6 +584,16 @@ export class PropertyService {
       details: `ERC-721 Token #${tokenId} minted to ${ownerAddress} on contract ${contractAddress}`,
     });
 
+    await auditService.recordOwnershipTransition({
+      propertyId,
+      ownerAddress,
+      transferType: 'MINTED_NFT',
+      txHash,
+      blockNumber: Number(response?.block_number ?? 0),
+      contractAddress,
+      tokenId,
+    });
+
     return { tokenId, txHash, contractAddress };
   }
 
@@ -617,6 +627,13 @@ export class PropertyService {
       blockNumber: 0,
       txHash: transferTxHash,
       details: `Title conveyed to ${newOwnerAddress}. TxHash: ${transferTxHash}`,
+    });
+
+    await auditService.recordOwnershipTransition({
+      propertyId,
+      ownerAddress: newOwnerAddress,
+      transferType: 'SALE_CONVEYANCE',
+      txHash: transferTxHash,
     });
   }
 

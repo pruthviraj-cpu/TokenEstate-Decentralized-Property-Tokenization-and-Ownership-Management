@@ -1,8 +1,11 @@
 from decimal import Decimal
+import json
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from auditHistory.models.audit import AuditEventRecord, OwnershipHistoryRecord
+from auditHistory.services.audit_service import AuditHistoryService
 from propertyRegistration.core.exceptions import PropertyAlreadyExistsError, PropertyNotFoundError, UnauthorizedRegistrationError, WalletNotVerifiedError
 from propertyRegistration.models.property import BlockchainStatus, Property, RegistrationStatus
 from propertyRegistration.repositories.property_repository import PropertyRepository
@@ -115,10 +118,81 @@ class PropertyService:
             record.registration_status = RegistrationStatus.FAILED.value
         await self.db.commit()
         await self.db.refresh(record)
+
+        if result.status == TransactionStatus.CONFIRMED:
+            await self._record_registration_audit(record)
+
         return record
 
-    async def get_property(self, record_id: UUID, user=None) -> Property:
-        record = await self.repository.get_by_id(record_id)
+    async def _record_registration_audit(self, record: Property) -> None:
+        details = (
+            f"Property '{record.title}' (Survey {record.survey_number}, {record.city}) "
+            f"registered on-chain with metadata hash {record.metadata_hash}."
+        )
+        details_hash = AuditHistoryService.compute_event_hash(
+            property_id=record.property_id,
+            event_type="PropertyRegistered",
+            actor_address=record.owner_wallet,
+            role="Owner",
+            details=details,
+            tx_hash=record.transaction_hash,
+            block_number=record.block_number or 0,
+        )
+        self.db.add(
+            OwnershipHistoryRecord(
+                property_id=record.property_id,
+                sequence_no=1,
+                owner_address=record.owner_wallet,
+                previous_owner_address=None,
+                transfer_type="INITIAL_REGISTRATION",
+                deed_hash=record.metadata_hash,
+                tx_hash=record.transaction_hash,
+                block_number=record.block_number or 0,
+                contract_address=record.contract_address,
+            )
+        )
+        self.db.add(
+            AuditEventRecord(
+                event_code=AuditHistoryService._generate_event_code(),
+                property_id=record.property_id,
+                event_type="PropertyRegistered",
+                actor_address=record.owner_wallet,
+                actor_user_id=record.owner_user_id,
+                role="Owner",
+                details=details,
+                details_hash=details_hash,
+                tx_hash=record.transaction_hash,
+                block_number=record.block_number or 0,
+                contract_address=record.contract_address,
+                chain_id=record.network_chain_id or 80002,
+                function_name="registerProperty(bytes32 propertyId, address owner, bytes32 metadataHash)",
+                gas_used="112,400 units",
+                gas_fee_matic="0.00337 MATIC",
+                event_logs_json=json.dumps(
+                    [
+                        {
+                            "name": "PropertyRegistered",
+                            "data": {
+                                "propertyId": record.property_id,
+                                "owner": record.owner_wallet,
+                                "metadataHash": record.metadata_hash,
+                            },
+                        }
+                    ]
+                ),
+            )
+        )
+        await self.db.commit()
+
+    async def get_property(self, record_id: UUID | str, user=None) -> Property:
+        record = None
+        if isinstance(record_id, UUID):
+            record = await self.repository.get_by_id(record_id)
+        else:
+            try:
+                record = await self.repository.get_by_id(UUID(str(record_id)))
+            except ValueError:
+                record = await self.repository.get_by_property_id(str(record_id))
         if not record:
             raise PropertyNotFoundError("Property not found")
         return record

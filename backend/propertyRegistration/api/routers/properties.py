@@ -55,7 +55,7 @@ async def list_properties(
 
 @router.get("/{property_id}", response_model=PropertyResponse)
 async def get_property(
-    property_id: UUID,
+    property_id: str,
     user: AuthenticatedUser = Depends(get_current_user),
     service: PropertyService = Depends(get_property_service),
 ):
