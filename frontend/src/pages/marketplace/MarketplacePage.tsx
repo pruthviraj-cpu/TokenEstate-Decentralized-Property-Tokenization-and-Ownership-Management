@@ -21,12 +21,24 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { APP_CONFIG } from '../../constants';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
+import { errorMessage, formatWei } from '../../services/api/tokenestate';
+import { EncumbranceBadge } from '../../components/common/ChainBits';
+
+const SYM = APP_CONFIG.network.currencySymbol;
+const priceWei = (p: Property): bigint => BigInt((p as any).listing_price_wei || '0');
+const feeWei = (p: Property): bigint => (priceWei(p) * 100n) / 10_000n; // EscrowManager.feeBps (1%); the exact quote is read on-chain
+
 import samplePropertyImage from '../../assets/images/property_bengaluru_estate_1790929235008.jpg';
 
 export const MarketplacePage: React.FC = () => {
   const { wallet } = useWallet();
+  const { user } = useAuth();
+  const toast = useToast();
+  const [purchasedTransferId, setPurchasedTransferId] = useState<string | null>(null);
   const {
-    getAllProperties,
+    getMarketplaceProperties,
     loading: isPropertiesLoading,
     error: propertiesError,
   } = usePropertyService();
@@ -44,7 +56,7 @@ export const MarketplacePage: React.FC = () => {
 
   const load = async () => {
     try {
-      const data = await getAllProperties();
+      const data = await getMarketplaceProperties();
       setProperties(data);
     } catch (error) {
       console.error('[MarketplacePage] Failed to load:', error);
@@ -75,20 +87,16 @@ export const MarketplacePage: React.FC = () => {
     setIsProcessingPurchase(true);
 
     try {
-      const { txHash } = await transferService.initiatePurchaseRequest({
-        propertyId: selectedToBuy.id,
-        propertyTitle: selectedToBuy.title,
-        sellerAddress: selectedToBuy.currentOwnerAddress,
-        buyerAddress: wallet.address || '0x9218d6e3B83F41bCbDe6aF7295D3a37C82C73AF9',
-        agreedPriceINR: selectedToBuy.valuationInINR,
-        agreedPriceMATIC: selectedToBuy.valuationInMATIC,
-        tokenId: selectedToBuy.tokenId,
-      });
-
-      setPurchasedTxHash(txHash);
+      if (!user?.wallet_verified) throw new Error('Link and verify your MetaMask wallet before making an offer.');
+      const transfer = await transferService.makeOffer(
+        { id: selectedToBuy.id, blockchain_property_id: (selectedToBuy as any).blockchain_property_id },
+        priceWei(selectedToBuy),
+      );
+      setPurchasedTxHash(transfer.offer_tx);
+      setPurchasedTransferId(transfer.id);
       setPurchaseStep(3);
     } catch (err) {
-      console.error(err);
+      toast.error(errorMessage(err), 'Escrow offer failed');
     } finally {
       setIsProcessingPurchase(false);
     }
@@ -260,10 +268,11 @@ export const MarketplacePage: React.FC = () => {
                       </span>
                     </div>
                     <div>
-                      <span className="text-[11px] text-slate-400 block">Valuation</span>
+                      <span className="text-[11px] text-slate-400 block">Asking price</span>
                       <span className="font-bold text-slate-900 font-mono tabular-nums">
-                        {property.valuationInMATIC.toLocaleString()} MATIC
+                        {formatWei(priceWei(property))} {SYM}
                       </span>
+                      <EncumbranceBadge value={(property as any).encumbrance} />
                     </div>
                   </div>
                 </div>
@@ -277,17 +286,21 @@ export const MarketplacePage: React.FC = () => {
                     View Dossier
                   </Link>
 
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => {
-                      setSelectedToBuy(property);
-                      setPurchaseStep(1);
-                    }}
-                    leftIcon={<Lock className="w-3.5 h-3.5" />}
-                  >
-                    Request Transfer
-                  </Button>
+                  {property.currentOwnerAddress.toLowerCase() === (user?.wallet_address || '').toLowerCase() ? (
+                    <span className="text-xs text-slate-400">Your listing</span>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        setSelectedToBuy(property);
+                        setPurchaseStep(1);
+                      }}
+                      leftIcon={<Lock className="w-3.5 h-3.5" />}
+                    >
+                      Make escrow offer
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>
@@ -346,19 +359,19 @@ export const MarketplacePage: React.FC = () => {
                 <div className="flex justify-between">
                   <span className="text-slate-600">Agreed Consideration:</span>
                   <span className="font-mono font-bold text-slate-900">
-                    {selectedToBuy.valuationInMATIC.toLocaleString()} MATIC
+                    {formatWei(priceWei(selectedToBuy))} {SYM}
                   </span>
                 </div>
                 <div className="flex justify-between text-slate-500">
                   <span>Smart Contract Protocol Fee (1%):</span>
                   <span className="font-mono">
-                    {Math.round(selectedToBuy.valuationInMATIC * 0.01).toLocaleString()} MATIC
+                    {formatWei(feeWei(selectedToBuy))} {SYM}
                   </span>
                 </div>
                 <div className="flex justify-between pt-2 border-t border-slate-200 font-bold text-slate-900">
                   <span>Total Escrow Deposit:</span>
                   <span className="font-mono text-sm">
-                    {(selectedToBuy.valuationInMATIC + Math.round(selectedToBuy.valuationInMATIC * 0.01)).toLocaleString()} MATIC
+                    {formatWei(priceWei(selectedToBuy) + feeWei(selectedToBuy))} {SYM}
                   </span>
                 </div>
               </div>
@@ -379,9 +392,9 @@ export const MarketplacePage: React.FC = () => {
               <p className="text-slate-600 leading-relaxed">
                 By signing, you lock{' '}
                 <strong className="text-slate-900 font-mono">
-                  {(selectedToBuy.valuationInMATIC + Math.round(selectedToBuy.valuationInMATIC * 0.01)).toLocaleString()} MATIC
+                  {formatWei(priceWei(selectedToBuy) + feeWei(selectedToBuy))} {SYM}
                 </strong>{' '}
-                into the multi-sig EscrowManager contract on Polygon Amoy. Funds will only be released to the seller once the Sub-Registrar verifies and sanctions the statutory transfer deed.
+                into the EscrowManager contract from your wallet. The seller must accept and a registrar must approve before completion conveys the title NFT to you and credits the seller; until then you can cancel for a full refund.
               </p>
 
               <div className="p-3 bg-purple-50 rounded-lg border border-purple-200 space-y-1">
@@ -434,15 +447,15 @@ export const MarketplacePage: React.FC = () => {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-500">Status:</span>
-                    <span className="text-amber-700 font-semibold">Under Registrar Review</span>
+                    <span className="text-amber-700 font-semibold">Awaiting seller acceptance</span>
                   </div>
                 </div>
               )}
 
               <div className="flex justify-between pt-3 border-t border-slate-100">
-                <Link to="/transfers">
+                <Link to={purchasedTransferId ? `/transfers/${purchasedTransferId}` : '/transfers'}>
                   <Button variant="outline" size="sm">
-                    Go to Transfers Dashboard
+                    Track this transfer
                   </Button>
                 </Link>
                 <Button

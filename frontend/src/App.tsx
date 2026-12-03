@@ -29,6 +29,9 @@ import { AuditTrailPage } from './pages/audit/AuditTrailPage';
 import { TransactionDetailsPage } from './pages/transactions/TransactionDetailsPage';
 import { GovernmentRegistrationsPage } from './pages/government/RegistrationsPage';
 import { FraudDetectionPage } from './pages/admin/FraudDetectionPage';
+import { UsersPage } from './pages/admin/UsersPage';
+import { LiensPage } from './pages/liens/LiensPage';
+import { PublicVerifyPage } from './pages/public/PublicVerifyPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import { LoginPage } from './pages/auth/LoginPage';
 import { SignupPage } from './pages/auth/SignupPage';
@@ -45,6 +48,8 @@ export function App() {
               <Route path="/" element={<LandingPage />} />
               <Route path="/about" element={<AboutPage />} />
               <Route path="/features" element={<FeaturesPage />} />
+              {/* Public title verification (QR codes point here; no login required) */}
+              <Route path="/verify/:id" element={<PublicVerifyPage />} />
 
               {/* Guest Only Routes (Redirects to /dashboard if logged in) */}
               <Route
@@ -250,8 +255,24 @@ export function App() {
               <Route
                 path="/admin/fraud-detection"
                 element={
-                  <RoleGuard module="institutional">
+                  <RoleGuard module="fraud">
                     <FraudDetectionPage />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/admin/users"
+                element={
+                  <RoleGuard module="users">
+                    <UsersPage />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/liens"
+                element={
+                  <RoleGuard module="liens">
+                    <LiensPage />
                   </RoleGuard>
                 }
               />

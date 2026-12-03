@@ -1,8 +1,15 @@
 import { useState, useEffect, useCallback } from 'react';
-import type { Property, PropertyDocument, FraudCheckReport } from '../../types';
-import { FRAUD_CHECKS } from '../mockData';
-import { auditService } from './auditService';
+import type { Property, PropertyDocument } from '../../types';
 import { APP_CONFIG } from '../../constants';
+import { propertiesApi, fraudApi, DOC_TYPE_LABELS, type ApiDocument, type DocType, type GeoJSONPolygon } from '../api/tokenestate';
+
+const DOC_STATUS_MAP: Record<string, PropertyDocument['verificationStatus']> = {
+  PENDING_REVIEW: 'pending',
+  FRAUD_DETECTED: 'flagged',
+  VERIFIED: 'verified',
+  REJECTED: 'flagged',
+  REVOKED: 'revoked',
+};
 import { apiRequest } from '../api';
 import useManualFetch from '../../hooks/useManualFetch';
 import samplePropertyImage from '../../assets/images/property_bengaluru_estate_1790929235008.jpg';
@@ -114,6 +121,8 @@ export const mapProperty = (value: any): Property => {
     approved: 'verified',
     rejected: 'rejected',
     tokenized: 'tokenized',
+    frozen: 'frozen',
+    revoked: 'revoked',
   };
 
   const rawStatus = String(value.status ?? value.registration_status ?? 'pending_verification')
@@ -127,13 +136,20 @@ export const mapProperty = (value: any): Property => {
   const documents: PropertyDocument[] = Array.isArray(rawDocuments)
     ? (rawDocuments.map((doc: any) => ({
         ...doc,
+        id: String(doc.id),
+        name: doc.name ?? doc.file_name ?? 'Document',
+        type: doc.type ?? DOC_TYPE_LABELS[doc.doc_type as DocType] ?? doc.doc_type,
         ipfsCid: doc.ipfsCid ?? doc.ipfs_cid ?? doc.cid ?? '',
+        sha256Hash: doc.sha256Hash ?? doc.keccak256_hash ?? doc.sha256_hash ?? '',
+        fileSize: doc.fileSize ?? (doc.file_size ? `${(doc.file_size / 1024 / 1024).toFixed(2)} MB` : ''),
+        uploadDate: doc.uploadDate ?? (doc.created_at ? String(doc.created_at).slice(0, 10) : ''),
         verificationStatus:
           doc.verificationStatus ??
-          doc.verification_status ??
+          DOC_STATUS_MAP[doc.status as string] ??
           'pending',
-        verifiedBy: doc.verifiedBy ?? doc.verified_by,
-        verifiedAt: doc.verifiedAt ?? doc.verified_at,
+        verifiedBy: doc.verifiedBy ?? doc.reviewed_by_wallet,
+        verifiedAt: doc.verifiedAt ?? doc.reviewed_at,
+        notes: doc.notes ?? doc.review_notes ?? undefined,
       })) as PropertyDocument[])
     : [];
 
@@ -338,12 +354,8 @@ export class PropertyService {
   }
 
   public async getMarketplaceProperties(): Promise<Property[]> {
-    const properties = await this.getAllProperties();
-    return properties.filter(
-      (property) =>
-        property.status === 'verified' ||
-        property.status === 'tokenized',
-    );
+    const response = await apiRequest<any>({ endpoint: `${PROPERTY_ENDPOINT}?listed=true&page_size=100` });
+    return extractList(response).map(mapProperty);
   }
 
   public async registerProperty(
@@ -351,6 +363,8 @@ export class PropertyService {
       walletSignature?: string;
       signatureMessage?: string;
       txHash?: string;
+      boundaryGeojson?: GeoJSONPolygon;
+      ulpin?: string;
     },
   ): Promise<{
     property: Property;
@@ -375,6 +389,8 @@ export class PropertyService {
       wallet_signature: data.walletSignature,
       signature_message: data.signatureMessage,
       tx_hash: data.txHash,
+      boundary_geojson: data.boundaryGeojson,
+      ulpin: data.ulpin,
     };
 
     const response = await apiRequest<any>({
@@ -409,17 +425,6 @@ export class PropertyService {
       ...prev.filter((item) => item.id !== property.id),
     ]);
 
-    if (txHash) {
-      auditService.recordEvent({
-        propertyId: property.id,
-        eventType: 'PropertyRegistered',
-        actorAddress: property.currentOwnerAddress,
-        role: 'Owner',
-        blockNumber,
-        txHash,
-        details: `Property registration submitted for Survey ${property.surveyNumber} in ${property.city}.`,
-      });
-    }
 
     return { property, txHash, blockNumber };
   }
@@ -466,15 +471,6 @@ export class PropertyService {
       ),
     );
 
-    auditService.recordEvent({
-      propertyId: id,
-      eventType: 'PropertyApproved',
-      actorAddress: officerAddress,
-      role: 'Government Registrar',
-      blockNumber: Number(response?.block_number ?? 0),
-      txHash: String(txHash),
-      details: `Property title confirmed and approved for tokenization. Notes: ${notes || 'Verified against revenue records'}`,
-    });
 
     return {
       success: response?.success ?? true,
@@ -507,15 +503,6 @@ export class PropertyService {
       ),
     );
 
-    auditService.recordEvent({
-      propertyId: id,
-      eventType: 'PropertyRejected',
-      actorAddress: officerAddress,
-      role: 'Government Registrar',
-      blockNumber: Number(response?.block_number ?? 0),
-      txHash: String(txHash),
-      details: `Property registration rejected: ${reason}`,
-    });
 
     return {
       success: response?.success ?? true,
@@ -523,36 +510,11 @@ export class PropertyService {
     };
   }
 
-  public async attachDocument(
-    propertyId: string,
-    doc: PropertyDocument,
-  ): Promise<void> {
-    await apiRequest<any>({
-      endpoint: `${PROPERTY_ENDPOINT}/${encodeURIComponent(propertyId)}/documents`,
-      method: 'POST',
-      body: {
-        ...doc,
-        ipfs_cid: doc.ipfsCid,
-      },
-    });
-
-    mutatePropertiesStore((prev) =>
-      prev.map((item) =>
-        item.id === propertyId
-          ? { ...item, documents: [...(item.documents || []), doc] }
-          : item,
-      ),
-    );
-
-    auditService.recordEvent({
-      propertyId,
-      eventType: 'DocumentAdded',
-      actorAddress: doc.verifiedBy || '0x0000000000000000000000000000000000000000',
-      role: 'Owner',
-      blockNumber: 0,
-      txHash: '',
-      details: `Instrument ${doc.name} (${doc.type}) attached with IPFS CID ${doc.ipfsCid}`,
-    });
+  public async uploadDocument(propertyId: string, docType: DocType, file: File): Promise<ApiDocument> {
+    const doc = await propertiesApi.uploadDocument(propertyId, docType, file);
+    invalidatePropertiesCache();
+    notifyProperties();
+    return doc;
   }
 
   public async tokenizeProperty(
@@ -606,73 +568,12 @@ export class PropertyService {
       ),
     );
 
-    auditService.recordEvent({
-      propertyId,
-      eventType: 'NFTMinted',
-      actorAddress: ownerAddress,
-      role: 'Owner',
-      blockNumber: Number(response?.block_number ?? 0),
-      txHash,
-      details: `ERC-721 Token #${tokenId} minted to ${ownerAddress} on contract ${contractAddress}`,
-    });
 
     return { tokenId, txHash, contractAddress };
   }
 
-  public async transferOwnership(
-    propertyId: string,
-    newOwnerAddress: string,
-    transferTxHash: string,
-  ): Promise<void> {
-    await apiRequest<any>({
-      endpoint: `${PROPERTY_ENDPOINT}/${encodeURIComponent(propertyId)}/transfer`,
-      method: 'POST',
-      body: {
-        new_owner_address: newOwnerAddress,
-        transaction_hash: transferTxHash,
-      },
-    });
-
-    mutatePropertiesStore((prev) =>
-      prev.map((item) =>
-        item.id === propertyId
-          ? { ...item, currentOwnerAddress: newOwnerAddress }
-          : item,
-      ),
-    );
-
-    auditService.recordEvent({
-      propertyId,
-      eventType: 'TransferCompleted',
-      actorAddress: newOwnerAddress,
-      role: 'Buyer',
-      blockNumber: 0,
-      txHash: transferTxHash,
-      details: `Title conveyed to ${newOwnerAddress}. TxHash: ${transferTxHash}`,
-    });
-  }
-
-  public getFraudReport(propertyId: string): FraudCheckReport {
-    if (FRAUD_CHECKS[propertyId]) {
-      return FRAUD_CHECKS[propertyId];
-    }
-
-    const property = sharedProperties.find((p) => p.id === propertyId);
-
-    return {
-      propertyId,
-      surveyNumber: property?.surveyNumber ?? 'N/A',
-      isUniquePropertyId: true,
-      isUniqueSurveyNumber: true,
-      ownerWalletValid: Boolean(property?.currentOwnerAddress),
-      documentsVerified:
-        property?.status === 'verified' ||
-        property?.status === 'tokenized',
-      previousOwnershipClean: true,
-      nftUnique: true,
-      conflictDetected: false,
-      lastAudited: new Date().toISOString(),
-    };
+  public async getFraudReport(propertyId: string) {
+    return fraudApi.property(propertyId);
   }
 }
 
@@ -806,24 +707,6 @@ export function usePropertyService() {
     [],
   );
 
-  const attachDocument = useCallback(
-    async (propertyId: string, doc: PropertyDocument) => {
-      setLoading(true);
-      setError(null);
-      try {
-        await propertyService.attachDocument(propertyId, doc);
-        setProperties([...sharedProperties]);
-      } catch (err: any) {
-        const msg = err?.message || 'Attach document failed';
-        setError(msg);
-        throw err;
-      } finally {
-        setLoading(false);
-      }
-    },
-    [],
-  );
-
   const tokenizeProperty = useCallback(
     async (propertyId: string, ownerAddress: string) => {
       setLoading(true);
@@ -843,27 +726,7 @@ export function usePropertyService() {
     [],
   );
 
-  const transferOwnership = useCallback(
-    async (propertyId: string, newOwnerAddress: string, transferTxHash: string) => {
-      setLoading(true);
-      setError(null);
-      try {
-        await propertyService.transferOwnership(propertyId, newOwnerAddress, transferTxHash);
-        setProperties([...sharedProperties]);
-      } catch (err: any) {
-        const msg = err?.message || 'Transfer failed';
-        setError(msg);
-        throw err;
-      } finally {
-        setLoading(false);
-      }
-    },
-    [],
-  );
-
-  const getFraudReport = useCallback((propertyId: string): FraudCheckReport => {
-    return propertyService.getFraudReport(propertyId);
-  }, []);
+  const getFraudReport = useCallback((propertyId: string) => propertyService.getFraudReport(propertyId), []);
 
   return {
     properties,
@@ -887,9 +750,7 @@ export function usePropertyService() {
     registerProperty,
     approveProperty,
     rejectProperty,
-    attachDocument,
     tokenizeProperty,
-    transferOwnership,
     getFraudReport,
   };
 }

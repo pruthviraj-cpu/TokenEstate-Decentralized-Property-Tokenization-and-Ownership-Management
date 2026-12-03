@@ -66,3 +66,79 @@ describe("PropertyRegistry", function () {
     await expect(registry.connect(other).registerProperty(id2, owner.address, hash)).to.be.reverted;
   });
 });
+
+import { deploySuite, registerParcel, Status, pid } from "./fixtures";
+import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+
+describe("PropertyRegistry v2 lifecycle", function () {
+  it("starts registered and exposes ownerOf/statusOf", async function () {
+    const s = await loadFixture(deploySuite);
+    const id = await registerParcel(s);
+    expect(await s.registry.statusOf(id)).to.equal(Status.Registered);
+    expect(await s.registry.ownerOf(id)).to.equal(s.owner.address);
+    expect(await s.registry.statusOf(pid("nope"))).to.equal(Status.None);
+  });
+
+  it("allows only the documented status transitions", async function () {
+    const s = await loadFixture(deploySuite);
+    const id = await registerParcel(s);
+    const r = s.registry.connect(s.officer);
+    await expect(r.setStatus(id, Status.Frozen)).to.be.revertedWithCustomError(s.registry, "InvalidStatusTransition");
+    await expect(r.setStatus(id, Status.Registered)).to.be.revertedWithCustomError(s.registry, "InvalidStatusTransition");
+    await expect(r.setStatus(id, Status.Verified))
+      .to.emit(s.registry, "PropertyStatusChanged")
+      .withArgs(id, Status.Registered, Status.Verified, s.officer.address);
+    await expect(r.setStatus(id, Status.Registered)).to.be.revertedWithCustomError(s.registry, "InvalidStatusTransition");
+    await r.setStatus(id, Status.Frozen);
+    await r.setStatus(id, Status.Verified);
+    await r.setStatus(id, Status.Revoked);
+    for (const next of [Status.Registered, Status.Verified, Status.Frozen, Status.Revoked, Status.None]) {
+      await expect(r.setStatus(id, next)).to.be.revertedWithCustomError(s.registry, "InvalidStatusTransition");
+    }
+    const id2 = await registerParcel(s, "PROP-2");
+    await r.setStatus(id2, Status.Revoked);
+    expect(await s.registry.statusOf(id2)).to.equal(Status.Revoked);
+  });
+
+  it("restricts setStatus to officers and requires existence", async function () {
+    const s = await loadFixture(deploySuite);
+    const id = await registerParcel(s);
+    await expect(s.registry.connect(s.other).setStatus(id, Status.Verified)).to.be.revertedWithCustomError(
+      s.registry,
+      "AccessControlUnauthorizedAccount",
+    );
+    await expect(s.registry.connect(s.officer).setStatus(pid("missing"), Status.Verified)).to.be.revertedWithCustomError(
+      s.registry,
+      "PropertyNotFound",
+    );
+  });
+
+  it("updateOwner requires conveyancer role and a verified parcel", async function () {
+    const s = await loadFixture(deploySuite);
+    const id = await registerParcel(s);
+    const CONVEYANCER = await s.registry.CONVEYANCER_ROLE();
+    await s.registry.grantRole(CONVEYANCER, s.other.address);
+    await expect(s.registry.connect(s.owner).updateOwner(id, s.buyer.address)).to.be.revertedWithCustomError(
+      s.registry,
+      "AccessControlUnauthorizedAccount",
+    );
+    await expect(s.registry.connect(s.other).updateOwner(id, s.buyer.address)).to.be.revertedWithCustomError(
+      s.registry,
+      "PropertyNotVerified",
+    );
+    await s.registry.connect(s.officer).setStatus(id, Status.Verified);
+    await expect(s.registry.connect(s.other).updateOwner(id, ethers.ZeroAddress)).to.be.revertedWithCustomError(
+      s.registry,
+      "InvalidOwner",
+    );
+    await expect(s.registry.connect(s.other).updateOwner(id, s.buyer.address))
+      .to.emit(s.registry, "OwnershipUpdated")
+      .withArgs(id, s.owner.address, s.buyer.address);
+    expect(await s.registry.ownerOf(id)).to.equal(s.buyer.address);
+    expect((await s.registry.getProperty(id)).owner).to.equal(s.buyer.address);
+    await expect(s.registry.connect(s.other).updateOwner(pid("missing"), s.buyer.address)).to.be.revertedWithCustomError(
+      s.registry,
+      "PropertyNotFound",
+    );
+  });
+});

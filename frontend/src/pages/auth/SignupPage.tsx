@@ -41,20 +41,6 @@ const ROLE_OPTIONS: RoleOption[] = [
     icon: Sparkles,
     badge: 'Investor',
   },
-  {
-    id: 'officer',
-    title: 'Government Officer',
-    desc: 'Review cadastral deeds & certify',
-    icon: ShieldCheck,
-    badge: 'Registrar',
-  },
-  {
-    id: 'admin',
-    title: 'System Admin',
-    desc: 'Platform governance & overrides',
-    icon: Shield,
-    badge: 'Authority',
-  },
 ];
 
 export function SignupPage() {

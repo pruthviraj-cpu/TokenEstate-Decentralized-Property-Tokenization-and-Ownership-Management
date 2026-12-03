@@ -1,114 +1,114 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { INITIAL_TRANSACTIONS } from '../../services/mockData';
-import type { BlockchainTx } from '../../types';
-import { BlockchainTransactionCard } from '../../components/blockchain/BlockchainTransactionCard';
+import React, { useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { ExternalLink, Search } from 'lucide-react';
+import { chainApi, formatWei } from '../../services/api/tokenestate';
+import { useAsync } from '../../hooks/useAsync';
+import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
-import { Input } from '../../components/ui/Input';
-import { Card, CardHeader, CardContent } from '../../components/ui/Card';
-import { Search, ArrowLeft, Layers } from 'lucide-react';
+import { Badge } from '../../components/ui/Badge';
+import { AddressDisplay } from '../../components/ui/AddressDisplay';
+import { APP_CONFIG } from '../../constants';
+
+const HASH_RE = /^0x[0-9a-fA-F]{64}$/;
 
 export const TransactionDetailsPage: React.FC = () => {
-  const { hash } = useParams<{ hash?: string }>();
-  const [queryHash, setQueryHash] = useState(hash || '');
-  const [currentTx, setCurrentTx] = useState<BlockchainTx | null>(null);
-
-  useEffect(() => {
-    if (hash) {
-      const match = INITIAL_TRANSACTIONS.find(
-        t => t.hash.toLowerCase() === hash.toLowerCase()
-      );
-      if (match) {
-        setCurrentTx(match);
-      } else {
-        // Fallback realistic transaction details
-        setCurrentTx({
-          hash,
-          blockNumber: 15489021,
-          timestamp: new Date().toISOString(),
-          status: 'confirmed',
-          from: '0x7A4F8b2d4A7C159c99Ec1c1106D9412c19e592F1',
-          to: '0x3F95C401fD1865c37E175bB88e6C503e19E923a1',
-          contractAddress: '0x3F95C401fD1865c37E175bB88e6C503e19E923a1',
-          gasUsed: '124,500 units (58%)',
-          gasFeeMATIC: '0.00373 MATIC',
-          network: 'Polygon Amoy Testnet (80002)',
-          functionName: 'executeTransaction(bytes payload)',
-          eventLogs: [
-            { name: 'ConsensusStateCommitted', data: { txHash: hash, blockConfirmed: true } }
-          ],
-        });
-      }
-    } else {
-      setCurrentTx(INITIAL_TRANSACTIONS[0]);
-    }
-  }, [hash]);
-
-  const handleLookup = () => {
-    if (!queryHash.trim()) return;
-    const match = INITIAL_TRANSACTIONS.find(
-      t => t.hash.toLowerCase() === queryHash.trim().toLowerCase()
-    );
-    if (match) {
-      setCurrentTx(match);
-    } else {
-      setCurrentTx({
-        hash: queryHash.trim(),
-        blockNumber: 15489000 + Math.floor(Math.random() * 2000),
-        timestamp: new Date().toISOString(),
-        status: 'confirmed',
-        from: '0x7A4F8b2d4A7C159c99Ec1c1106D9412c19e592F1',
-        to: '0x8A791620dd6260079BF849Dc5567aDC3F2FdC318',
-        contractAddress: '0x8A791620dd6260079BF849Dc5567aDC3F2FdC318',
-        gasUsed: '142,000 units',
-        gasFeeMATIC: '0.00426 MATIC',
-        network: 'Polygon Amoy Testnet (80002)',
-        functionName: 'mintPropertyNFT(string propertyId, string ipfsMetadataURI)',
-        eventLogs: [
-          { name: 'PropertyStateCommitted', data: { hash: queryHash.trim(), verified: true } }
-        ],
-      });
-    }
-  };
+  const { hash = '' } = useParams<{ hash: string }>();
+  const navigate = useNavigate();
+  const [input, setInput] = useState(hash);
+  const { data: tx, loading, error } = useAsync(() => (HASH_RE.test(hash) ? chainApi.tx(hash) : Promise.resolve(null)), [hash]);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-            Polygon Consensus Transaction Ledger
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Raw cryptographic state transitions and gas receipts verified across validator nodes.
-          </p>
-        </div>
-
-        <Link to="/audit">
-          <Button variant="outline" size="sm" leftIcon={<ArrowLeft className="w-4 h-4" />}>
-            Back to Audit Trail
-          </Button>
-        </Link>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Transaction Explorer</h1>
+        <p className="text-xs text-slate-500 mt-1">Decoded TokenEstate contract events and attestations for any transaction hash.</p>
       </div>
-
-      {/* Query Bar */}
-      <Card>
-        <CardContent className="p-4">
-          <div className="flex gap-2">
-            <Input
-              placeholder="Search by transaction hash (0x...)"
-              value={queryHash}
-              onChange={e => setQueryHash(e.target.value)}
-              className="flex-1"
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (HASH_RE.test(input.trim())) navigate(`/transactions/${input.trim()}`);
+        }}
+      >
+        <input className="flex-1 h-10 px-3 rounded-lg border border-slate-200 font-mono text-sm" placeholder="0x… transaction hash" value={input} onChange={(e) => setInput(e.target.value)} />
+        <Button type="submit" leftIcon={<Search className="w-4 h-4" />}>
+          Look up
+        </Button>
+      </form>
+      {hash && !HASH_RE.test(hash) && <p className="text-sm text-red-600">That is not a valid transaction hash.</p>}
+      {loading && hash && <p className="text-sm text-slate-500">Loading…</p>}
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      {tx && (
+        <div className="grid lg:grid-cols-3 gap-6">
+          <Card className="lg:col-span-1">
+            <CardHeader
+              title="Overview"
+              action={
+                tx.explorer_url ? (
+                  <a href={tx.explorer_url} target="_blank" rel="noreferrer" className="text-xs text-blue-700 inline-flex items-center gap-1">
+                    Explorer <ExternalLink className="w-3 h-3" />
+                  </a>
+                ) : null
+              }
             />
-            <Button variant="primary" size="md" onClick={handleLookup} leftIcon={<Search className="w-4 h-4" />}>
-              Lookup Hash
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Transaction Details Component */}
-      {currentTx && <BlockchainTransactionCard tx={currentTx} />}
+            <CardContent className="space-y-2 text-sm">
+              <p className="font-mono text-xs break-all">{tx.tx_hash}</p>
+              <p>
+                Status: <Badge variant={tx.status === 'confirmed' || tx.status === 'success' ? 'emerald' : 'red'}>{tx.status}</Badge>
+              </p>
+              <p>Block: {tx.block_number ?? 'pending'}</p>
+              <p>Time: {tx.block_time ? new Date(tx.block_time).toLocaleString() : '—'}</p>
+              <div className="flex items-center gap-2">
+                From: <AddressDisplay address={tx.from} truncateLength={6} />
+              </div>
+              {tx.to && (
+                <div className="flex items-center gap-2">
+                  To: <AddressDisplay address={tx.to} truncateLength={6} />
+                </div>
+              )}
+              <p>
+                Value: {formatWei(tx.value_wei)} {APP_CONFIG.network.currencySymbol}
+              </p>
+              <p>Gas used: {tx.gas_used ?? '—'}</p>
+              <p>Chain: {tx.chain_id}</p>
+            </CardContent>
+          </Card>
+          <Card className="lg:col-span-2">
+            <CardHeader title={`Events (${tx.events.length})`} subtitle="Decoded with the TokenEstate contract ABIs" />
+            <CardContent className="space-y-3">
+              {tx.events.map((e) => (
+                <div key={e.log_index} className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Badge variant="blue">{e.contract}</Badge>
+                    <span className="font-semibold text-sm">{e.event}</span>
+                    <span className="text-xs text-slate-400">log #{e.log_index}</span>
+                  </div>
+                  <dl className="grid grid-cols-1 sm:grid-cols-[140px_1fr] gap-x-3 gap-y-1 text-xs">
+                    {Object.entries(e.args).map(([k, v]) => (
+                      <React.Fragment key={k}>
+                        <dt className="text-slate-500">{k}</dt>
+                        <dd className="font-mono break-all">{String(v)}</dd>
+                      </React.Fragment>
+                    ))}
+                  </dl>
+                </div>
+              ))}
+              {tx.attestations.map((a) => (
+                <p key={a.uid} className="text-xs">
+                  EAS attestation <span className="font-mono">{a.uid}</span>{' '}
+                  {a.url && (
+                    <a className="text-blue-700" href={a.url} target="_blank" rel="noreferrer">
+                      view on EASScan
+                    </a>
+                  )}
+                </p>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </div>
   );
 };
+
+export default TransactionDetailsPage;

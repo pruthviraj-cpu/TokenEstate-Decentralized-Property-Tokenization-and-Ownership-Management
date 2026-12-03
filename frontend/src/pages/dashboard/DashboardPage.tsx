@@ -4,7 +4,11 @@ import { useWallet } from '../../context/WalletContext';
 import { usePropertyService } from '../../services/blockchain/propertyService';
 import { transferService } from '../../services/blockchain/transferService';
 import { auditService } from '../../services/blockchain/auditService';
-import type { Property, TransferRequest, AuditEvent } from '../../types';
+import type { Property } from '../../types';
+import { formatWei, type ApiTransfer, type AuditRow } from '../../services/api/tokenestate';
+import { labelFor } from '../../services/blockchain/auditService';
+import { TransferStateBadge } from '../../components/common/ChainBits';
+import { APP_CONFIG } from '../../constants';
 import { PropertyCard } from '../../components/property/PropertyCard';
 import { Card, CardHeader, CardContent } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -35,8 +39,8 @@ export const DashboardPage: React.FC = () => {
   } = usePropertyService();
 
   const [properties, setProperties] = useState<Property[]>([]);
-  const [transfers, setTransfers] = useState<TransferRequest[]>([]);
-  const [recentAudits, setRecentAudits] = useState<AuditEvent[]>([]);
+  const [transfers, setTransfers] = useState<ApiTransfer[]>([]);
+  const [recentAudits, setRecentAudits] = useState<AuditRow[]>([]);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState(() => authService.getUser());
 
@@ -67,8 +71,9 @@ export const DashboardPage: React.FC = () => {
     try {
       const allProps = await getAllProperties(force);
       setProperties(allProps);
-      setTransfers(transferService.getAllTransfers());
-      setRecentAudits(auditService.getAllEvents().slice(0, 5));
+      const [tr, audit] = await Promise.allSettled([transferService.list(), auditService.events({ page_size: 5 })]);
+      if (tr.status === 'fulfilled') setTransfers(tr.value);
+      if (audit.status === 'fulfilled') setRecentAudits(audit.value.items);
     } catch (error) {
       console.error('[DashboardPage] Failed to load:', error);
     } finally {
@@ -78,17 +83,9 @@ export const DashboardPage: React.FC = () => {
 
   useEffect(() => {
     load();
-    const unsubTrans = transferService.subscribe(() => {
-      setTransfers(transferService.getAllTransfers());
+    return transferService.subscribe(() => {
+      transferService.list().then(setTransfers).catch(() => undefined);
     });
-    const unsubAudit = auditService.subscribe(() => {
-      setRecentAudits(auditService.getAllEvents().slice(0, 5));
-    });
-
-    return () => {
-      unsubTrans();
-      unsubAudit();
-    };
   }, []);
 
   const totalRegistered = properties.length;
@@ -96,9 +93,7 @@ export const DashboardPage: React.FC = () => {
     (p) => p.status === 'verified' || p.status === 'tokenized',
   ).length;
   const totalTokenized = properties.filter((p) => p.isTokenized).length;
-  const pendingTransfers = transfers.filter(
-    (t) => t.status === 'under_review' || t.status === 'pending',
-  ).length;
+  const pendingTransfers = transfers.filter((t) => ['OFFERED', 'ACCEPTED', 'APPROVED'].includes(t.state)).length;
 
   return (
     <div className="space-y-6">
@@ -419,15 +414,15 @@ export const DashboardPage: React.FC = () => {
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-mono font-semibold text-slate-900">
-                        {tr.id}
+                        Deal #{tr.deal_id}
                       </span>
-                      <StatusBadge status={tr.escrowState} />
+                      <TransferStateBadge state={tr.state} />
                     </div>
                     <p className="font-medium text-slate-800 truncate">
-                      {tr.propertyTitle}
+                      {tr.property_title}
                     </p>
                     <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-200">
-                      <span>{tr.agreedPriceMATIC.toLocaleString()} MATIC</span>
+                      <span>{formatWei(tr.price_wei)} {APP_CONFIG.network.currencySymbol}</span>
                       <Link
                         to={`/transfers/${tr.id}`}
                         className="text-slate-900 font-semibold hover:underline"
@@ -475,21 +470,21 @@ export const DashboardPage: React.FC = () => {
                     >
                       <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
                         <span className="font-semibold text-slate-800">
-                          {evt.eventType}
+                          {labelFor(evt)}
                         </span>
-                        <span className="font-mono">#{evt.blockNumber}</span>
+                        <span className="font-mono">{evt.block_number ? `#${evt.block_number}` : evt.source}</span>
                       </div>
                       <p className="text-slate-600 line-clamp-2 leading-relaxed text-[11px]">
-                        {evt.details}
+                        {evt.contract || evt.role || ''} {evt.actor ? `${evt.actor.slice(0, 8)}…` : ''}
                       </p>
                       <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400 font-mono">
-                        <HashDisplay
-                          hash={evt.txHash}
-                          truncateLength={4}
-                          showExplorerLink={false}
-                        />
+                        {evt.tx_hash ? (
+                          <HashDisplay hash={evt.tx_hash} truncateLength={4} showExplorerLink={false} />
+                        ) : (
+                          <span />
+                        )}
                         <span>
-                          {new Date(evt.timestamp).toLocaleTimeString([], {
+                          {new Date(evt.occurred_at || Date.now()).toLocaleTimeString([], {
                             hour: '2-digit',
                             minute: '2-digit',
                           })}

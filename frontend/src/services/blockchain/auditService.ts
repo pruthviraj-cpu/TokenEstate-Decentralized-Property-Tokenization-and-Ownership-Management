@@ -1,82 +1,47 @@
-import type { AuditEvent, AuditEventType } from '../../types';
-import { INITIAL_AUDIT_EVENTS } from '../mockData';
+/** Audit trail backed by the indexer (`chain` events) and application records (`app`). */
+import { auditApi, type AuditQuery, type AuditRow } from '../api/tokenestate';
+
+export const ACTION_LABELS: Record<string, string> = {
+  PropertyRegistered: 'Property registered on-chain',
+  PropertyStatusChanged: 'Registry status changed',
+  OwnershipUpdated: 'Ownership updated',
+  DocumentAnchored: 'Document anchored',
+  DocumentRevoked: 'Document revoked',
+  TitleMinted: 'Title NFT minted',
+  TitleConveyed: 'Title NFT conveyed',
+  DealOffered: 'Escrow offer',
+  DealAccepted: 'Offer accepted',
+  DealApproved: 'Transfer approved',
+  DealCompleted: 'Transfer completed',
+  DealCancelled: 'Transfer cancelled',
+  DealLapsed: 'Transfer expired',
+  Withdrawn: 'Escrow withdrawal',
+  LienRegistered: 'Lien registered',
+  LienReleased: 'Lien released',
+  CaveatFiled: 'Caveat filed',
+  CaveatResolved: 'Caveat resolved',
+  Attested: 'EAS attestation',
+};
+
+export const labelFor = (row: AuditRow) => ACTION_LABELS[row.action] || row.action.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 
 class AuditService {
-  private events: AuditEvent[] = [...INITIAL_AUDIT_EVENTS];
-  private listeners: Array<() => void> = [];
-
-  constructor() {
-    if (typeof window !== 'undefined') {
-      const cached = localStorage.getItem('cadastra_audit_events');
-      if (cached) {
-        try {
-          this.events = JSON.parse(cached);
-        } catch (e) {
-          console.error('Failed to parse cached audit events', e);
-        }
-      }
-    }
+  events(params: AuditQuery = {}) {
+    return auditApi.events(params);
   }
 
-  private persist() {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('cadastra_audit_events', JSON.stringify(this.events));
-    }
-    this.listeners.forEach(l => l());
+  byProperty(propertyId: string, pageSize = 100) {
+    return auditApi.events({ property_id: propertyId, page_size: pageSize });
   }
 
-  public subscribe(cb: () => void): () => void {
-    this.listeners.push(cb);
-    return () => {
-      this.listeners = this.listeners.filter(l => l !== cb);
-    };
-  }
-
-  public recordEvent(event: Omit<AuditEvent, 'id' | 'timestamp'>): AuditEvent {
-    const newEvent: AuditEvent = {
-      ...event,
-      id: `EVT-${Math.floor(10000 + Math.random() * 90000)}`,
-      timestamp: new Date().toISOString(),
-    };
-    this.events.unshift(newEvent);
-    this.persist();
-    return newEvent;
-  }
-
-  public getAllEvents(): AuditEvent[] {
-    return [...this.events];
-  }
-
-  public getEventsByProperty(propertyId: string): AuditEvent[] {
-    return this.events.filter(e => e.propertyId === propertyId);
-  }
-
-  public filterEvents(filters: {
-    propertyId?: string;
-    eventType?: AuditEventType | 'ALL';
-    actorAddress?: string;
-    searchTerm?: string;
-  }): AuditEvent[] {
-    return this.events.filter(e => {
-      if (filters.propertyId && e.propertyId.toLowerCase() !== filters.propertyId.toLowerCase()) {
-        return false;
-      }
-      if (filters.eventType && filters.eventType !== 'ALL' && e.eventType !== filters.eventType) {
-        return false;
-      }
-      if (filters.actorAddress && !e.actorAddress.toLowerCase().includes(filters.actorAddress.toLowerCase())) {
-        return false;
-      }
-      if (filters.searchTerm) {
-        const term = filters.searchTerm.toLowerCase();
-        const matches = 
-          e.details.toLowerCase().includes(term) ||
-          e.txHash.toLowerCase().includes(term) ||
-          e.propertyId.toLowerCase().includes(term);
-        if (!matches) return false;
-      }
-      return true;
-    });
+  async downloadCsv(params: AuditQuery = {}) {
+    const blob = await auditApi.exportCsv(params);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'tokenestate-audit.csv';
+    a.click();
+    URL.revokeObjectURL(url);
   }
 }
 

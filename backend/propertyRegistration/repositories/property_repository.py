@@ -29,6 +29,7 @@ class PropertyRepository:
         owner_user_id: str | None = None,
         status: str | None = None,
         search: str | None = None,
+        listed: bool | None = None,
     ) -> tuple[list[Property], int]:
         from sqlalchemy import and_, or_
 
@@ -44,6 +45,9 @@ class PropertyRepository:
                     Property.blockchain_status == s,
                 )
             )
+
+        if listed is not None:
+            filters.append(Property.is_listed.is_(listed))
 
         if search and search.strip():
             term = f"%{search.strip().lower()}%"

@@ -1,3 +1,6 @@
 /package-lock.json
 /node_modules
 /.env
+/deployments/31337.json
+/coverage
+/coverage.json

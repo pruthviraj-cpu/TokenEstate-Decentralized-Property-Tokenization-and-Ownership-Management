@@ -9,8 +9,9 @@ from sqlalchemy import select, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from web3 import Web3
 
+from audit import service as audit
 from database import get_db
-from ..models.roles import Role, get_available_roles
+from ..models.roles import Role, SELF_REGISTRATION_ROLES, get_available_roles
 from ..services.jwt_handler import create_access_token, verify_password, hash_password
 from ..models.models import (
     User,
@@ -53,6 +54,15 @@ async def register_user(payload: UserCreate, db: AsyncSession = Depends(get_db))
     """Register a new TokenEstate user with initial role assignment in PostgreSQL."""
     clean_email = payload.email.strip().lower()
     clean_username = payload.username.strip().lower()
+    requested_role = payload.role.value if hasattr(payload.role, "value") else str(payload.role)
+    if requested_role not in SELF_REGISTRATION_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"Role '{requested_role}' cannot be self-assigned. Sign up as owner or buyer; "
+                "institutional roles are granted by an administrator."
+            ),
+        )
 
     existing_email = await db.execute(
         select(User).where(func.lower(User.email) == clean_email)
@@ -77,7 +87,7 @@ async def register_user(payload: UserCreate, db: AsyncSession = Depends(get_db))
         email=clean_email,
         hashed_password=hash_password(payload.password),
         full_name=payload.full_name or payload.username,
-        role=payload.role.value if hasattr(payload.role, "value") else str(payload.role),
+        role=requested_role,
         wallet_address="",
         wallet_verified=False,
         is_active=True,
@@ -123,6 +133,9 @@ async def login_user(payload: UserLogin, db: AsyncSession = Depends(get_db)):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is currently inactive",
         )
+
+    audit.record(db, "LOGIN", actor=user, entity_type="user", entity_id=user.id)
+    await db.commit()
 
     token = create_access_token({
         "sub": user.email,
@@ -276,8 +289,11 @@ async def verify_wallet_ownership(
         )
 
     nonce_record.used = True
+    previous_wallet = current_user.wallet_address or None
     current_user.wallet_address = checksum_address
     current_user.wallet_verified = True
+    audit.record(db, "WALLET_BOUND", actor=current_user, entity_type="user", entity_id=current_user.id,
+                 details={"wallet": checksum_address, "previous_wallet": previous_wallet})
     await db.commit()
     await db.refresh(current_user)
 
@@ -328,7 +344,25 @@ async def set_role(
             detail=f"User with ID {user_id} not found",
         )
 
-    user.role = body.role.value if hasattr(body.role, "value") else str(body.role)
+    new_role = body.role.value if hasattr(body.role, "value") else str(body.role)
+    if admin.role != Role.ADMIN.value and (new_role == Role.ADMIN.value or user.role == Role.ADMIN.value):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only administrators can grant or modify the admin role.",
+        )
+    if user.role == Role.ADMIN.value and new_role != Role.ADMIN.value:
+        admin_count = await db.scalar(
+            select(func.count()).select_from(User).where(User.role == Role.ADMIN.value, User.is_active.is_(True))
+        )
+        if (admin_count or 0) <= 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot demote the last active administrator.",
+            )
+    previous_role = user.role
+    user.role = new_role
+    audit.record(db, "ROLE_CHANGED", actor=admin, entity_type="user", entity_id=user.id,
+                 details={"user_id": user.id, "from": previous_role, "to": new_role})
     await db.commit()
     await db.refresh(user)
     return user.to_response()

@@ -231,9 +231,16 @@ def run_ela(img: Image.Image) -> float:
 # ----------------------------------------------------------------------------
 # Layer 3A: CLIP
 # ----------------------------------------------------------------------------
+def _forensics_light() -> bool:
+    return os.getenv("FORENSICS_LIGHT", "").strip().lower() in {"1", "true", "yes"}
+
+
 def run_clip_classifier(img: Image.Image) -> dict:
     out = {"model_used": CLIP_MODEL_ID, "predicted_document_type": None,
            "confidence": 0.0, "is_valid": True, "penalty": 0, "flags": [], "error": None}
+    if _forensics_light():
+        out["model_used"] = "disabled (FORENSICS_LIGHT)"
+        return out
     try:
         preds = _get_clip()(img, candidate_labels=CLIP_ALL_LABELS, hypothesis_template="{}")
         top = max(preds, key=lambda p: p["score"])
@@ -256,7 +263,7 @@ def run_clip_classifier(img: Image.Image) -> dict:
 # ----------------------------------------------------------------------------
 def run_gemini_forensics(file_bytes: bytes, survey: Optional[str], owner: Optional[str]) -> Optional[dict]:
     key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not key.startswith("AIza"):
+    if not key.startswith("AIza") or _forensics_light():
         return None
     if len(file_bytes) > GEMINI_MAX_BYTES:
         return {"skipped": "PDF too large for inline Gemini analysis"}

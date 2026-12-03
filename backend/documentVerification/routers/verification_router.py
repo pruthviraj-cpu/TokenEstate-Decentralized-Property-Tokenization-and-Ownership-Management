@@ -1,29 +1,24 @@
-import io
 import os
+import uuid
 from typing import Optional
 
-import pymupdf
-from PIL import Image
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException, status, Request
-from authentication.services.jwt_handler import decode_access_token
+from fastapi import APIRouter, Depends, File, Form, UploadFile
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from documentVerification.schemas.document_schema import (
-    VerificationResponse,
-    TamperCheckResponse,
-    FraudReport
-)
-from documentVerification.services.fraud_detector import (
-    analyze_document_fraud,
-    extract_text_with_ocr_fallback
-)
-from documentVerification.services.crypto_hash import (
-    compute_keccak256,
-    compute_sha256,
-    compute_content_keccak256
-)
-from documentVerification.services.ipfs_service import upload_to_pinata
+from authentication.models.models import User
+from authentication.services.dependencies import AuthenticatedUser, require_principal_roles
+from chain import get_chain
+from core.errors import bad_request, not_found
+from database import get_db
+from documentVerification.schemas.document_schema import FraudReport, TamperCheckResponse, VerificationResponse
+from documentVerification.services.pipeline import binary_and_content_hash, run_pipeline, validate_pdf_upload
+from propertyRegistration.models.document import PropertyDocument
+from propertyRegistration.models.property import Property
 
 router = APIRouter(prefix="/documents", tags=["Document Verification & Forensics"])
+
+FORENSIC_ROLES = ("officer", "registrar", "verifier", "auditor")
 
 
 @router.get("/engine-status")
@@ -31,155 +26,122 @@ def get_engine_status():
     """Diagnostic endpoint to verify loaded AI models and external gateways."""
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
     pinata_jwt = os.getenv("PINATA_JWT", "").strip()
-
+    light = os.getenv("FORENSICS_LIGHT", "").strip().lower() in {"1", "true", "yes"}
     return {
         "status": "operational",
         "forensic_layers": {
             "layer_1_metadata": "PyMuPDF Header & Timestamp Inspector",
             "layer_2_pixel_ela": "Pillow + NumPy Error Level Analysis (90% JPEG Resave)",
-            "layer_3a_local_vision": "openai/clip-vit-base-patch32 (Zero-Shot Vision)",
-            "layer_3b_deep_vision": "gemini-2.5-flash" if gemini_key.startswith("AIza") else "Disabled (No valid GEMINI_API_KEY)",
-            "layer_4_ocr_engine": "Hybrid PyMuPDF Digital Stream + RapidOCR (ONNX)"
+            "layer_3a_local_vision": "Disabled (FORENSICS_LIGHT)" if light else "openai/clip-vit-base-patch32 (Zero-Shot Vision)",
+            "layer_3b_deep_vision": "gemini-2.5-flash" if gemini_key.startswith("AIza") and not light else "Disabled (No valid GEMINI_API_KEY)",
+            "layer_4_ocr_engine": "Hybrid PyMuPDF Digital Stream + RapidOCR (ONNX)",
         },
-        "ipfs_gateway": "Pinata Cloud Connected" if pinata_jwt else "Local Deterministic Mock CID Fallback"
+        "ipfs_gateway": "Pinata Cloud Connected" if pinata_jwt else "Local Deterministic Mock CID Fallback",
     }
+
+
+async def _owner_name(db: AsyncSession, prop: Property) -> str | None:
+    if not str(prop.owner_user_id).isdigit():
+        return None
+    user = await db.scalar(select(User).where(User.id == int(prop.owner_user_id)))
+    return user.full_name if user else None
 
 
 @router.post("/verify-and-hash", response_model=VerificationResponse)
 async def verify_and_hash_document(
-    request: Request,
-    property_id: int = Form(..., description="On-chain Property ID from Property Registration module"),
-    doc_type: str = Form("DEED", description="Document category: DEED, TAX_RECEIPT, SURVEY, ENCUMBRANCE"),
-    survey_number: Optional[str] = Form(None, description="Expected Survey Number to cross-verify via OCR"),
-    owner_name: Optional[str] = Form(None, description="Expected Owner Name to cross-verify via OCR"),
-    file: UploadFile = File(..., description="PDF property document to inspect and anchor")
+    property_id: Optional[uuid.UUID] = Form(None, description="Registered property UUID; when given, expected survey/owner come from the record and authentic files are pinned"),
+    doc_type: str = Form("DEED", description="Document category: DEED, SEVEN_TWELVE, TAX_RECEIPT, SURVEY_MAP, ENCUMBRANCE, MUTATION"),
+    survey_number: Optional[str] = Form(None, description="Expected Survey Number (ignored when property_id is given)"),
+    owner_name: Optional[str] = Form(None, description="Expected Owner Name (ignored when property_id is given)"),
+    file: UploadFile = File(..., description="PDF property document to inspect"),
+    user: AuthenticatedUser = Depends(require_principal_roles(*FORENSIC_ROLES)),
+    db: AsyncSession = Depends(get_db),
 ):
-    """
-    Executes the 4-Layer AI & Forensic Pipeline, computes Dual Keccak-256 Hashes
-    (Raw Binary + Normalized Content), and pins authentic documents to IPFS.
-    """
-    auth_header = request.headers.get("Authorization")
-    if auth_header and auth_header.startswith("Bearer "):
-        payload = decode_access_token(auth_header.split(" ", 1)[1].strip())
-        if payload:
-            role = (payload.get("role") or "").lower()
-            if role in ["buyer", "owner"]:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Permission denied. Verification module is restricted to Government Officers and Administrators. Current role: '{role}'."
-                )
+    """Officer dry-run of the 4-layer forensic pipeline with dual Keccak-256 hashing.
 
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid file format. Only PDF real estate documents are accepted."
-        )
-
+    To store a document against a parcel use POST /properties/{id}/documents instead."""
     file_bytes = await file.read()
-    if len(file_bytes) == 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded PDF file is empty."
-        )
+    validate_pdf_upload(file.filename, file_bytes)
 
-    # 1. Run 4-Layer Forensic & AI Inspection
-    try:
-        fraud_data = analyze_document_fraud(
-            file_bytes=file_bytes,
-            expected_survey_no=survey_number,
-            expected_owner=owner_name
-        )
-    except ValueError as ve:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(ve)
-        )
+    pin = False
+    if property_id is not None:
+        prop = await db.get(Property, property_id)
+        if not prop:
+            raise not_found("Property")
+        survey_number = prop.survey_number
+        owner_name = await _owner_name(db, prop)
+        pin = True
 
-    # 2. Compute Cryptographic Hashes (Raw Binary + Normalized Content + SHA-256)
-    raw_keccak = compute_keccak256(file_bytes)
-    content_keccak = compute_content_keccak256(fraud_data.get("extracted_text", ""))
-    doc_sha256 = compute_sha256(file_bytes)
-
-    fraud_report_obj = FraudReport(
-        is_authentic=fraud_data["is_authentic"],
-        risk_score=fraud_data["risk_score"],
-        verdict=fraud_data["verdict"],
-        flags=fraud_data["flags"],
-        layer_results=fraud_data["layer_results"]
+    result = await run_pipeline(
+        file_bytes, file.filename, survey_number=survey_number, owner_name=owner_name, pin=pin,
+        pin_metadata={"propertyId": str(property_id), "docType": doc_type} if pin else None,
     )
-
-    # 3. Gatekeeper Check: Block IPFS Pinning if Fraud Risk Score >= 40
-    if not fraud_data["is_authentic"]:
-        return VerificationResponse(
-            status="REJECTED_FRAUD_DETECTED",
-            property_id=property_id,
-            doc_type=doc_type,
-            keccak256_hash=raw_keccak,
-            content_keccak256_hash=content_keccak,
-            sha256_hash=doc_sha256,
-            ipfs_cid=None,
-            fraud_report=fraud_report_obj
-        )
-
-    # 4. Pin Validated Document to IPFS
-    ipfs_cid = upload_to_pinata(file_bytes, file.filename)
-
     return VerificationResponse(
-        status="PASSED_VERIFIED",
-        property_id=property_id,
+        status="PASSED_VERIFIED" if result.is_authentic else "REJECTED_FRAUD_DETECTED",
+        property_id=str(property_id) if property_id else None,
         doc_type=doc_type,
-        keccak256_hash=raw_keccak,
-        content_keccak256_hash=content_keccak,
-        sha256_hash=doc_sha256,
-        ipfs_cid=ipfs_cid,
-        fraud_report=fraud_report_obj
+        keccak256_hash=result.keccak256_hash,
+        content_keccak256_hash=result.content_keccak256_hash,
+        sha256_hash=result.sha256_hash,
+        ipfs_cid=result.ipfs_cid,
+        fraud_report=FraudReport(**result.report()),
     )
 
 
 @router.post("/tamper-check", response_model=TamperCheckResponse)
 async def verify_tamper_status(
-    onchain_hash: str = Form(..., description="0x-prefixed Keccak-256 hash stored on Polygon"),
-    file: UploadFile = File(..., description="PDF file to verify against the on-chain record")
+    file: UploadFile = File(..., description="PDF file to verify"),
+    onchain_hash: Optional[str] = Form(None, description="0x-prefixed Keccak-256 hash to compare against"),
+    property_id: Optional[uuid.UUID] = Form(None, description="Property UUID (with document_id) to compare against a stored document"),
+    document_id: Optional[uuid.UUID] = Form(None, description="Stored document UUID"),
+    db: AsyncSession = Depends(get_db),
+    chain=Depends(get_chain),
 ):
-    """
-    Zero-Trust Public Tamper Checker:
-    Compares an uploaded PDF against an on-chain hash using BOTH Raw Binary Hashing
-    and OCR Content Hashing to distinguish between metadata edits and content tampering.
-    """
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only PDF files are supported for tamper verification."
-        )
-
+    """Zero-trust public tamper check. Compares an uploaded PDF against either a supplied
+    hash or a stored (and possibly on-chain anchored) document, using both the raw binary
+    hash and the normalised content hash."""
     file_bytes = await file.read()
-    clean_onchain_hash = onchain_hash.strip().lower()
+    validate_pdf_upload(file.filename, file_bytes)
 
-    # 1. Compute Raw Binary Keccak-256 Hash
-    calc_binary_hash = compute_keccak256(file_bytes)
+    ref_binary = ref_content = None
+    doc_status = None
+    anchored = None
+    doc: PropertyDocument | None = None
+    if document_id is not None:
+        doc = await db.get(PropertyDocument, document_id)
+        if not doc or (property_id is not None and doc.property_id != property_id):
+            raise not_found("Document")
+        ref_binary, ref_content, doc_status = doc.keccak256_hash, doc.content_keccak256_hash, doc.status
+        prop = await db.get(Property, doc.property_id)
+        anchored = await chain.is_document_anchored(prop.property_id, doc.keccak256_hash)
+    elif onchain_hash:
+        ref_binary = ref_content = onchain_hash.strip()
+    else:
+        raise bad_request("Provide onchain_hash, or document_id (optionally with property_id).")
 
-    # 2. Extract Text (Digital + RapidOCR) and Compute Canonical Content Hash
-    doc = pymupdf.open(stream=file_bytes, filetype="pdf")
-    first_page_pix = doc[0].get_pixmap(dpi=150)
-    first_page_img = Image.open(io.BytesIO(first_page_pix.tobytes("jpeg"))).convert("RGB")
-    ocr_data = extract_text_with_ocr_fallback(doc, first_page_img)
-    calc_content_hash = compute_content_keccak256(ocr_data["combined_text"])
+    calc_binary, calc_content = await binary_and_content_hash(file_bytes)
+    is_binary = calc_binary.lower() == ref_binary.lower()
+    is_content = calc_content.lower() == ref_content.lower()
 
-    is_binary_match = calc_binary_hash.lower() == clean_onchain_hash
-    is_content_match = calc_content_hash.lower() == clean_onchain_hash
-
-    if is_binary_match:
-        verdict = "100% AUTHENTIC: Exact Binary & Cryptographic Match with On-Chain Record."
-    elif is_content_match:
+    if is_binary:
+        verdict = "100% AUTHENTIC: Exact Binary & Cryptographic Match with the reference record."
+    elif is_content:
         verdict = "CONTENT MATCH ONLY: Legal text is identical, but file metadata/compression was modified."
     else:
-        verdict = "TAMPERED / MISMATCH: Document bytes and legal content do not match the Polygon record!"
+        verdict = "TAMPERED / MISMATCH: Document bytes and legal content do not match the reference record!"
+    if doc is not None and doc_status in {"REVOKED", "REJECTED", "FRAUD_DETECTED"}:
+        verdict += f" Note: the reference document's status is {doc_status}."
 
     return TamperCheckResponse(
-        is_binary_match=is_binary_match,
-        is_content_match=is_content_match,
-        calculated_binary_hash=calc_binary_hash,
-        calculated_content_hash=calc_content_hash,
-        onchain_hash=onchain_hash.strip(),
-        verdict=verdict
+        is_binary_match=is_binary,
+        is_content_match=is_content,
+        calculated_binary_hash=calc_binary,
+        calculated_content_hash=calc_content,
+        onchain_hash=onchain_hash.strip() if onchain_hash else None,
+        reference_binary_hash=ref_binary,
+        reference_content_hash=ref_content,
+        document_id=str(document_id) if document_id else None,
+        document_status=doc_status,
+        anchored_on_chain=anchored,
+        verdict=verdict,
     )

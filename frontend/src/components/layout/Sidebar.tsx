@@ -10,6 +10,9 @@ import {
   ShieldCheck,
   History,
   AlertTriangle,
+  Users,
+  Landmark,
+  QrCode,
   Settings,
   Layers,
   FileSearch,
@@ -47,13 +50,13 @@ export const Sidebar: React.FC<{ className?: string; onCloseMobile?: () => void 
   const primaryItems = [
     { label: 'Overview', href: '/dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
     { label: propertyLedgerLabel, href: '/properties', icon: <Building2 className="w-4 h-4" /> },
-    ...(isAuthenticated
+    ...(isAuthenticated && canOwner
       ? [{ label: 'Register Property', href: '/properties/register', icon: <PlusCircle className="w-4 h-4" /> }]
       : []),
-    ...(isAuthenticated
+    ...(isAuthenticated && canOwner
       ? [{ label: 'Tokenization (Mint NFT)', href: '/tokenization', icon: <Layers className="w-4 h-4" /> }]
       : []),
-    ...(isAuthenticated
+    ...(isAuthenticated && canBuyer
       ? [{ label: 'Marketplace', href: '/marketplace', icon: <ShoppingBag className="w-4 h-4" /> }]
       : []),
     {
@@ -66,6 +69,7 @@ export const Sidebar: React.FC<{ className?: string; onCloseMobile?: () => void 
 
   const verificationItems = [
     { label: 'Document Hash Check', href: '/verification/document', icon: <FileSearch className="w-4 h-4" /> },
+    { label: 'QR Title Verification', href: '/verification/qr', icon: <QrCode className="w-4 h-4" /> },
     ...(canAudit
       ? [{ label: 'Immutable Audit Trail', href: '/audit', icon: <History className="w-4 h-4" /> }]
       : []),
@@ -82,15 +86,21 @@ export const Sidebar: React.FC<{ className?: string; onCloseMobile?: () => void 
           },
         ]
       : []),
-    ...(isAdmin
+    ...(hasModulePermission('fraud', currentRole)
       ? [
           {
-            label: 'Fraud & Conflict Console',
+            label: 'Fraud Intelligence',
             href: '/admin/fraud-detection',
             icon: <AlertTriangle className="w-4 h-4" />,
-            badge: 'Admin',
+            badge: 'Risk',
           },
         ]
+      : []),
+    ...(hasModulePermission('liens', currentRole)
+      ? [{ label: 'Liens & Caveats', href: '/liens', icon: <Landmark className="w-4 h-4" />, badge: undefined as string | undefined }]
+      : []),
+    ...(hasModulePermission('users', currentRole)
+      ? [{ label: 'Users & Roles', href: '/admin/users', icon: <Users className="w-4 h-4" />, badge: 'Admin' }]
       : []),
   ];
 
@@ -186,15 +196,17 @@ export const Sidebar: React.FC<{ className?: string; onCloseMobile?: () => void 
                     <span className="shrink-0">{item.icon}</span>
                     <span className="truncate">{item.label}</span>
                   </div>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded font-mono font-bold ${
-                      item.badge === 'Gov'
-                        ? 'bg-emerald-950 text-emerald-300 border border-emerald-800/60'
-                        : 'bg-amber-950 text-amber-300 border border-amber-800/60'
-                    }`}
-                  >
-                    {item.badge}
-                  </span>
+                  {item.badge && (
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded font-mono font-bold ${
+                        item.badge === 'Gov'
+                          ? 'bg-emerald-950 text-emerald-300 border border-emerald-800/60'
+                          : 'bg-amber-950 text-amber-300 border border-amber-800/60'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
                 </NavLink>
               ))}
             </nav>

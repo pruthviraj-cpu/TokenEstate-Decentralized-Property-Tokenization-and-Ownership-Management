@@ -389,8 +389,8 @@ export const SettingsPage: React.FC = () => {
               </div>
 
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 flex flex-col sm:flex-row justify-between sm:items-center gap-1 font-mono">
-                <span className="font-sans font-semibold text-slate-800">AuditLogger Contract:</span>
-                <AddressDisplay address={APP_CONFIG.contracts.auditLogger} truncateLength={6} showExplorerLink />
+                <span className="font-sans font-semibold text-slate-800">LienRegistry Contract:</span>
+                <AddressDisplay address={APP_CONFIG.contracts.lienRegistry} truncateLength={6} showExplorerLink />
               </div>
             </div>
 

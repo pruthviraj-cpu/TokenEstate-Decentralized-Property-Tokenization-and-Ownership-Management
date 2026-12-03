@@ -1,0 +1,12 @@
+{
+  "name": "tokenestate-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "seed": "cd ../backend && uv run python ../e2e/seed.py",
+    "smoke": "node smoke.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.49.0"
+  }
+}

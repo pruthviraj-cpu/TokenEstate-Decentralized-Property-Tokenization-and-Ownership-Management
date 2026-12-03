@@ -1,28 +1,15 @@
-import os
-
-from dotenv import load_dotenv
-from sqlalchemy.ext.asyncio import (
-    AsyncSession,
-    async_sessionmaker,
-    create_async_engine,
-)
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
-load_dotenv()
+from core.settings import get_settings
 
-DATABASE_URL = os.getenv("DATABASE_URL")
-
-if not DATABASE_URL:
-    raise RuntimeError("DATABASE_URL is not configured")
-
+DATABASE_URL = get_settings().database_url
 
 engine = create_async_engine(
     DATABASE_URL,
-    connect_args={
-        "statement_cache_size": 0,
-    },
+    connect_args={"statement_cache_size": 0},
     pool_pre_ping=True,
-    echo=False,  # change to False later
+    echo=False,
 )
 
 
@@ -45,5 +32,3 @@ async def get_db():
         except Exception:
             await session.rollback()
             raise
-        finally:
-            await session.close()

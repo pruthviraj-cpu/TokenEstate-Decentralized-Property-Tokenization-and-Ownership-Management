@@ -6,6 +6,9 @@ export type AppModule =
   | 'institutional'
   | 'buyer'
   | 'owner'
+  | 'users'
+  | 'liens'
+  | 'fraud'
   | 'other';
 
 /**
@@ -42,6 +45,12 @@ export const hasModulePermission = (module: AppModule, role: string): boolean =>
   if (r === 'admin') {
     return true;
   }
+
+  // Modules added with the lien registry, user administration and fraud intelligence
+  if (module === 'users') return r === 'registrar';
+  if (module === 'liens') return ['lender', 'officer', 'registrar', 'auditor'].includes(r);
+  if (module === 'fraud') return ['officer', 'registrar', 'auditor', 'verifier'].includes(r);
+  if (r === 'lender') return module === 'verification' || module === 'other';
 
   // 2. Government Officer & Sub-Registrar:
   // Permitted: Verification, Audit, Institutional Portals (Review Desk)
@@ -112,6 +121,12 @@ export const getModuleName = (module: AppModule): string => {
       return 'Marketplace & Buyer Modules';
     case 'owner':
       return 'Property Registration & Tokenization Hub';
+    case 'users':
+      return 'User & Role Administration';
+    case 'liens':
+      return 'Liens & Caveats';
+    case 'fraud':
+      return 'Fraud Intelligence';
     default:
       return 'Module';
   }

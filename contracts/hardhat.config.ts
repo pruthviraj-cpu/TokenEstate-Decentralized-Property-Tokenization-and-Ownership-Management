@@ -5,7 +5,10 @@ import * as dotenv from "dotenv";
 dotenv.config();
 
 const config: HardhatUserConfig = {
-  solidity: "0.8.24",
+  solidity: {
+    version: "0.8.24",
+    settings: { optimizer: { enabled: true, runs: 200 }, evmVersion: "cancun" },
+  },
   networks: {
     hardhat: {},
     localhost: { url: "http://127.0.0.1:8545" },
@@ -18,4 +21,3 @@ const config: HardhatUserConfig = {
 };
 
 export default config;
-

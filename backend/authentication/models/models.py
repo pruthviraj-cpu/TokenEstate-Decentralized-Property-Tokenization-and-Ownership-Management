@@ -1,3 +1,4 @@
+from web3 import Web3
 from datetime import datetime
 from typing import Optional, Dict, Any, List
 from pydantic import BaseModel
@@ -195,7 +196,7 @@ async def seed_demo_users_if_needed(session: AsyncSession) -> None:
                 hashed_password=hash_password(acc["password"]),
                 full_name=acc["full_name"],
                 role=acc["role"],
-                wallet_address=acc["wallet_address"],
+                wallet_address=Web3.to_checksum_address(acc["wallet_address"]),
                 wallet_verified=True,
                 is_active=True,
             )

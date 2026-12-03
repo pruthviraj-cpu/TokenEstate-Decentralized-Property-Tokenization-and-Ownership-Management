@@ -11,6 +11,11 @@ class Role(str, Enum):
     VERIFIER = "verifier"
     OFFICER = "officer"
     AUDITOR = "auditor"
+    LENDER = "lender"
+
+
+#: Roles a person may choose when signing up. Institutional roles are assigned by an admin.
+SELF_REGISTRATION_ROLES = {"owner", "buyer"}
 
 
 ROLE_METADATA: Dict[str, Dict[str, str]] = {
@@ -42,6 +47,10 @@ ROLE_METADATA: Dict[str, Dict[str, str]] = {
         "title": "Third-Party Auditor",
         "description": "Read-only access to transaction logs, smart contract states, and compliance reports.",
     },
+    Role.LENDER.value: {
+        "title": "Lender / Bank",
+        "description": "Registers and releases mortgage liens that encumber a property until the loan is repaid.",
+    },
 }
 
 
@@ -52,6 +61,7 @@ def get_available_roles() -> List[Dict[str, Any]]:
             "role": r.value,
             "title": ROLE_METADATA.get(r.value, {}).get("title", r.value.title()),
             "description": ROLE_METADATA.get(r.value, {}).get("description", ""),
+            "self_registration": r.value in SELF_REGISTRATION_ROLES,
         }
         for r in Role
     ]

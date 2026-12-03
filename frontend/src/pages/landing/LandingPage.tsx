@@ -18,12 +18,39 @@ import {
   Cpu,
 } from 'lucide-react';
 import { NFTPropertyCard } from '../../components/nft/NFTPropertyCard';
-import { INITIAL_PROPERTIES } from '../../services/mockData';
+import type { Property } from '../../types';
+import exampleImage from '../../assets/images/property_pune_villa_1790929193894.jpg';
 import { APP_CONFIG } from '../../constants';
 import { LandingNavigation } from './LandingNavigation';
 
 export const LandingPage: React.FC = () => {
-  const sampleTokenized = INITIAL_PROPERTIES[0];
+  // Illustrative example for the marketing page only (not data from the registry).
+  const sampleTokenized: Property = {
+    id: 'PROP-EXAMPLE',
+    title: 'Example: Orchard Estate Villa',
+    surveyNumber: '402/1A',
+    propertyType: 'Residential',
+    address: 'Koregaon Park Extension',
+    city: 'Pune',
+    state: 'Maharashtra',
+    district: 'Pune',
+    pinCode: '411001',
+    areaSqFt: 2400,
+    landType: 'Non-Agricultural',
+    coordinates: { lat: 18.5362, lng: 73.8941 },
+    currentOwnerAddress: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+    ownershipType: 'Sole Ownership',
+    registrationDate: '2026-01-01',
+    status: 'tokenized',
+    governmentRegistrationRef: 'EXAMPLE',
+    valuationInINR: 32500000,
+    valuationInMATIC: 0,
+    isTokenized: true,
+    tokenId: '1042',
+    tokenContract: APP_CONFIG.contracts.propertyNFT,
+    image: exampleImage,
+    documents: [],
+  };
 
   const trustMetrics = [
     { label: 'Network Architecture', value: 'Decentralized EVM', sub: 'State Machine' },

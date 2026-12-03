@@ -1,6 +1,7 @@
 import { IPFSService } from '../ipfs/ipfsService';
 import { propertyService } from './propertyService';
 import { apiRequest } from '../api';
+import { keccak256 } from 'ethers';
 import type { Property, PropertyDocument } from '../../types';
 
 export interface TamperCheckResponse {
@@ -188,12 +189,8 @@ class DocumentService {
     }
 
     // If no target hash was provided, search properties for hash matches
-    let clientSha256 = '';
-    try {
-      clientSha256 = await IPFSService.calculateFileHash(file);
-    } catch {
-      clientSha256 = '0x' + Math.random().toString(16).substring(2, 42);
-    }
+    // Keccak-256 of the raw bytes: the same hash the DocumentRegistry contract anchors.
+    const clientSha256 = keccak256(new Uint8Array(await file.arrayBuffer()));
 
     if (!targetHash) {
       for (const p of properties) {

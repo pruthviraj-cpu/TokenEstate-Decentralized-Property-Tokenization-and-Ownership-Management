@@ -1,3 +1,8 @@
 frontend/package-lock.json
 frontend/node_modules
 frontend/.env
+
+# e2e artefacts
+e2e/node_modules
+e2e/shots
+e2e/seed.json

@@ -24,10 +24,28 @@ dependencies = [
     "pyjwt>=2.8.0",
     "passlib[bcrypt]>=1.7.4",
     "bcrypt>=4.0.0",
-    "supabase>=2.32.0",
     "sqlalchemy[asyncio]>=2.1.3",
     "asyncpg>=0.31.0",
     "psycopg>=3.3.6",
     "pydantic-settings>=2.15.0",
+    "alembic>=1.20.1",
+    "geoalchemy2>=0.21.0",
+    "slowapi>=0.1.10",
 ]
 
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["tests/legacy"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+markers = ["chain: integration test against a running Hardhat node"]
+filterwarnings = ["ignore::DeprecationWarning"]

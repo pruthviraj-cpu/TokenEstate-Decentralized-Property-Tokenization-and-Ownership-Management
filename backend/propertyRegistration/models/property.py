@@ -2,9 +2,10 @@ import enum
 import uuid
 from datetime import datetime, date
 
-from sqlalchemy import DateTime, Index, Integer, Numeric, String, Text, func, Date
-from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from geoalchemy2 import Geometry
+from sqlalchemy import Boolean, Date, DateTime, Index, Integer, Numeric, String, Text, func, text
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from database import Base
 
@@ -14,6 +15,9 @@ class RegistrationStatus(str, enum.Enum):
     REGISTERED = "REGISTERED"
     VERIFIED = "VERIFIED"
     REJECTED = "REJECTED"
+    TOKENIZED = "TOKENIZED"
+    FROZEN = "FROZEN"
+    REVOKED = "REVOKED"
     RECONCILIATION_REQUIRED = "RECONCILIATION_REQUIRED"
     FAILED = "FAILED"
 
@@ -35,6 +39,11 @@ class Property(Base):
         Index("ix_properties_transaction_hash", "transaction_hash"),
         Index("ix_properties_registration_status", "registration_status"),
         Index("ix_properties_blockchain_status", "blockchain_status"),
+        Index("ix_properties_blockchain_property_id", "blockchain_property_id"),
+        Index("ix_properties_is_listed", "is_listed"),
+        Index("ix_properties_survey_location", "survey_number", "district", "state"),
+        Index("ix_properties_boundary", "boundary", postgresql_using="gist"),
+        Index("ix_properties_ulpin", "ulpin"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -81,6 +90,30 @@ class Property(Base):
     reviewed_by_wallet: Mapped[str | None] = mapped_column(String(42), nullable=True)
     review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verify_tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    attestation_uid: Mapped[str | None] = mapped_column(String(66), nullable=True)
+
+    # ---- tokenization (Phase 2)
+    token_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    token_contract: Mapped[str | None] = mapped_column(String(42), nullable=True)
+    mint_tx_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    token_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tokenized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # ---- marketplace listing (Phase 3)
+    is_listed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    listing_price_wei: Mapped[int | None] = mapped_column(Numeric(78, 0), nullable=True)
+    listing_price_inr: Mapped[float | None] = mapped_column(Numeric(20, 2), nullable=True)
+    listed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # ---- geospatial parcel integrity (Phase 6)
+    boundary = mapped_column(Geometry("POLYGON", srid=4326, spatial_index=False), nullable=True)
+    boundary_geojson: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    boundary_hash: Mapped[str | None] = mapped_column(String(66), nullable=True)
+    computed_area_sqm: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    ulpin: Mapped[str | None] = mapped_column(String(14), nullable=True)
+    ulpin_history: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    geo_flags: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -89,4 +122,12 @@ class Property(Base):
         server_default=func.now(),
         onupdate=func.now(),
         nullable=False,
+    )
+
+    documents = relationship(
+        "PropertyDocument",
+        back_populates="property",
+        cascade="all, delete-orphan",
+        order_by="PropertyDocument.created_at",
+        lazy="selectin",
     )

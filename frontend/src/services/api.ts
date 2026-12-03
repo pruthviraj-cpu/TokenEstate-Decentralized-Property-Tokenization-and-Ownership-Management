@@ -56,10 +56,17 @@ export const apiRequest = async <TResponse, TBody = unknown>({
             try {
                 const errorData = await res.json();
 
-                errorMessage =
-                    errorData?.detail ||
-                    errorData?.message ||
-                    errorMessage;
+                const detail = errorData?.detail ?? errorData?.message;
+                if (typeof detail === "string") {
+                    errorMessage = detail;
+                } else if (Array.isArray(detail)) {
+                    // FastAPI validation errors
+                    errorMessage = detail
+                        .map((d: any) => `${(d.loc || []).slice(1).join(".")}: ${d.msg}`)
+                        .join("; ");
+                } else if (detail && typeof detail === "object") {
+                    errorMessage = JSON.stringify(detail);
+                }
             } catch {
                 // Response was not JSON
             }

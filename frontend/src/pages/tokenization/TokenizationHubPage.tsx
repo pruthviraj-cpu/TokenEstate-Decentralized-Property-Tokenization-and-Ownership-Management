@@ -11,7 +11,9 @@ import { AddressDisplay } from '../../components/ui/AddressDisplay';
 import { HashDisplay } from '../../components/ui/HashDisplay';
 import { ExplorerLink } from '../../components/ui/ExplorerLink';
 import { APP_CONFIG } from '../../constants';
-import { Layers, ShieldCheck, CheckCircle2, ArrowRight, Sparkles, AlertCircle } from 'lucide-react';
+import { Layers, ShieldCheck, CheckCircle2, ArrowRight, Sparkles, AlertCircle, XCircle } from 'lucide-react';
+import { errorMessage, propertiesApi, type Preflight } from '../../services/api/tokenestate';
+import { useToast } from '../../context/ToastContext';
 
 export const TokenizationHubPage: React.FC = () => {
   const { propertyId } = useParams<{ propertyId?: string }>();
@@ -22,6 +24,14 @@ export const TokenizationHubPage: React.FC = () => {
   const [isMintModalOpen, setIsMintModalOpen] = useState(false);
   const [isMinting, setIsMinting] = useState(false);
   const [mintResult, setMintResult] = useState<{ tokenId: string; txHash: string; contractAddress: string } | null>(null);
+  const [preflight, setPreflight] = useState<Preflight | null>(null);
+  const toast = useToast();
+
+  useEffect(() => {
+    setPreflight(null);
+    if (!selectedProperty || selectedProperty.isTokenized) return;
+    propertiesApi.preflight(selectedProperty.id).then(setPreflight).catch(() => setPreflight(null));
+  }, [selectedProperty?.id, selectedProperty?.isTokenized]);
 
   const loadProperties = async () => {
     const all = await propertyService.getAllProperties();
@@ -63,9 +73,10 @@ export const TokenizationHubPage: React.FC = () => {
       );
       setMintResult(res);
       setIsMintModalOpen(false);
+      propertyService.invalidateCache();
       loadProperties();
     } catch (err) {
-      console.error(err);
+      toast.error(errorMessage(err), 'Minting failed');
     } finally {
       setIsMinting(false);
     }
@@ -278,14 +289,28 @@ export const TokenizationHubPage: React.FC = () => {
                       Property requires government Sub-Registrar approval prior to tokenization.
                     </p>
                   ) : (
-                    <Button
-                      variant="primary"
-                      size="md"
-                      onClick={() => setIsMintModalOpen(true)}
-                      leftIcon={<Layers className="w-4 h-4" />}
-                    >
-                      Mint Property NFT
-                    </Button>
+                    <div className="space-y-3 w-full">
+                      {preflight && (
+                        <ul className="space-y-1 text-xs">
+                          {preflight.checks.map((c) => (
+                            <li key={c.key} className="flex items-center gap-2">
+                              {c.ok ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <XCircle className="w-4 h-4 text-red-500" />}
+                              <span className={c.ok ? 'text-slate-700' : 'text-red-700'}>{c.label}</span>
+                              {c.detail && <span className="text-slate-400">{c.detail}</span>}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <Button
+                        variant="primary"
+                        size="md"
+                        disabled={!preflight?.ready}
+                        onClick={() => setIsMintModalOpen(true)}
+                        leftIcon={<Layers className="w-4 h-4" />}
+                      >
+                        Mint Property NFT
+                      </Button>
+                    </div>
                   )}
                 </div>
               </CardContent>

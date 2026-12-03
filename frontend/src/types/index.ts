@@ -1,4 +1,5 @@
 export type UserRole = 'owner' | 'buyer' | 'officer' | 'auditor' | 'admin';
+export type AccountRole = UserRole | 'registrar' | 'verifier' | 'lender';
 
 export type PropertyStatus = 
   | 'draft'
@@ -6,6 +7,8 @@ export type PropertyStatus =
   | 'verified'
   | 'rejected'
   | 'tokenized'
+  | 'frozen'
+  | 'revoked'
   | 'transferred';
 
 export type DocumentType = 

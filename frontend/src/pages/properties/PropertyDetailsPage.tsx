@@ -2,12 +2,17 @@ import React, { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { propertyService } from '../../services/blockchain/propertyService';
 import { auditService } from '../../services/blockchain/auditService';
+import { propertiesApi, type ApiProperty, type AuditRow } from '../../services/api/tokenestate';
+import { useAuth } from '../../context/AuthContext';
+import { AuditEventList } from '../audit/AuditTrailPage';
+import { DocumentsPanel } from '../../components/property/DocumentsPanel';
+import { EncumbrancePanel } from '../../components/property/EncumbrancePanel';
+import { ListingPanel } from '../../components/property/ListingPanel';
+import { EncumbranceBadge, RegistryStatusBadge, TxLink } from '../../components/common/ChainBits';
 import { useWallet } from '../../context/WalletContext';
-import type { Property, AuditEvent, PropertyDocument } from '../../types';
+import type { Property } from '../../types';
 import { PropertyHeader } from '../../components/property/PropertyHeader';
 import { PropertyDetails } from '../../components/property/PropertyDetails';
-import { PropertyDocuments } from '../../components/property/PropertyDocuments';
-import { PropertyTimeline } from '../../components/property/PropertyTimeline';
 import { PropertyOwnership } from '../../components/property/PropertyOwnership';
 import { Tabs } from '../../components/ui/Tabs';
 import { Button } from '../../components/ui/Button';
@@ -31,21 +36,25 @@ import { APP_CONFIG } from '../../constants';
 export const PropertyDetailsPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { role, wallet } = useWallet();
+  const { role } = useWallet();
+  const { user } = useAuth();
+  const [raw, setRaw] = useState<ApiProperty | null>(null);
 
   const [property, setProperty] = useState<Property | null>(null);
-  const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [events, setEvents] = useState<AuditRow[]>([]);
   const [activeTab, setActiveTab] = useState('overview');
   const [isLoading, setIsLoading] = useState(true);
 
   const loadData = async () => {
     if (!id) return;
     setIsLoading(true);
-    const found = await propertyService.getPropertyById(id);
-    if (found) {
-      setProperty(found);
-      const evts = auditService.getEventsByProperty(id);
-      setEvents(evts);
+    try {
+      const api = await propertiesApi.get(id);
+      setRaw(api);
+      setProperty(propertyService.mapProperty(api));
+      auditService.byProperty(id).then((r) => setEvents(r.items)).catch(() => setEvents([]));
+    } catch {
+      setProperty(null);
     }
     setIsLoading(false);
   };
@@ -58,14 +67,8 @@ export const PropertyDetailsPage: React.FC = () => {
         setProperty(found);
       }
     });
-    const unsubAudit = auditService.subscribe(() => {
-      if (id) {
-        setEvents(auditService.getEventsByProperty(id));
-      }
-    });
     return () => {
       unsubProp();
-      unsubAudit();
     };
   }, [id]);
 
@@ -93,21 +96,18 @@ export const PropertyDetailsPage: React.FC = () => {
     );
   }
 
-  const isOwner = wallet.address?.toLowerCase() === property.currentOwnerAddress.toLowerCase();
+  const isOwner = !!user?.wallet_address && user.wallet_address.toLowerCase() === property.currentOwnerAddress.toLowerCase();
+  const isInstitutional = ['officer', 'registrar', 'admin'].includes(user?.role || '');
   const canTokenize = property.status === 'verified' && !property.isTokenized;
 
   const detailTabs = [
     { id: 'overview', label: 'Cadastral Overview' },
     { id: 'ownership', label: 'Ownership & Title' },
-    { id: 'documents', label: `Documents (${property.documents.length})` },
+    { id: 'documents', label: `Documents (${raw?.documents.length ?? 0})` },
+    { id: 'encumbrance', label: 'Liens & Caveats' },
     { id: 'timeline', label: `Chain of Title (${events.length})` },
     { id: 'verification', label: 'Blockchain Proofs' },
   ];
-
-  const handleAddDocument = (newDoc: PropertyDocument) => {
-    propertyService.attachDocument(property.id, newDoc);
-    loadData();
-  };
 
   return (
     <div className="space-y-6">
@@ -130,9 +130,9 @@ export const PropertyDetailsPage: React.FC = () => {
                 </Button>
               </Link>
             )}
-            <Link to="/verification/qr">
+            <Link to={`/verify/${property.id}`}>
               <Button variant="ghost" size="sm" leftIcon={<QrCode className="w-4 h-4" />}>
-                QR Pass
+                Public record &amp; QR
               </Button>
             </Link>
           </div>
@@ -140,7 +140,20 @@ export const PropertyDetailsPage: React.FC = () => {
       />
 
       {/* Officer Adjudication Panel (Shown when role is officer or pending verification) */}
-      {(role === 'officer' || property.status === 'pending_verification') && (
+      {raw && (
+        <div className="flex flex-wrap items-center gap-2">
+          <RegistryStatusBadge status={raw.registration_status} />
+          <EncumbranceBadge value={raw.encumbrance} />
+          {raw.ulpin && <span className="text-xs text-slate-500">ULPIN {raw.ulpin}</span>}
+          {(raw.geo_flags || []).map((f, i) => (
+            <span key={i} className="text-xs text-amber-700 inline-flex items-center gap-1">
+              <AlertTriangle className="w-3 h-3" /> {f.detail}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {isInstitutional && raw && ['REGISTERED', 'PENDING_BLOCKCHAIN'].includes(raw.registration_status) && (
         <GovernmentApprovalPanel
           property={property}
           onApproveSuccess={loadData}
@@ -159,24 +172,37 @@ export const PropertyDetailsPage: React.FC = () => {
       {/* Tab Panels */}
       {activeTab === 'overview' && <PropertyDetails property={property} />}
 
-      {activeTab === 'ownership' && <PropertyOwnership property={property} />}
+      {activeTab === 'ownership' && (
+        <div className="space-y-6">
+          {isOwner && raw && <ListingPanel property={raw} onChange={loadData} />}
+          <PropertyOwnership property={property} />
+        </div>
+      )}
 
       {activeTab === 'documents' && (
-        <PropertyDocuments
-          documents={property.documents}
-          onAddDocument={handleAddDocument}
-          canUpload={isOwner || role === 'officer'}
+        <DocumentsPanel
+          propertyId={property.id}
+          documents={raw?.documents || []}
+          canUpload={isOwner || isInstitutional}
+          canReview={isInstitutional}
+          onChange={loadData}
         />
       )}
 
-      {activeTab === 'timeline' && <PropertyTimeline events={events} />}
+      {activeTab === 'encumbrance' && <EncumbrancePanel propertyId={property.id} onChange={loadData} />}
+
+      {activeTab === 'timeline' && (
+        <Card className="px-4">
+          {events.length === 0 ? <p className="py-6 text-sm text-slate-500">No recorded events yet.</p> : <AuditEventList rows={events} />}
+        </Card>
+      )}
 
       {activeTab === 'verification' && (
         <div className="space-y-6">
           <Card>
             <CardHeader
               title="Cryptographic State Verification"
-              subtitle="Proof of parcel integrity anchored to Polygon Amoy consensus state."
+              subtitle="Hashes the registry contract holds for this parcel; the public verification page re-checks them live."
             />
             <CardContent className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
@@ -205,18 +231,34 @@ export const PropertyDetailsPage: React.FC = () => {
                     <span className="font-semibold text-slate-900">Document Cryptography</span>
                     <span className="text-blue-700 font-medium flex items-center gap-1">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      SHA-256 Validated
+                      Keccak-256 anchored
                     </span>
                   </div>
                   <div className="space-y-1.5 font-mono text-[11px] pt-2 border-t border-slate-200">
                     <div className="flex justify-between">
-                      <span className="text-slate-400">Primary Sale Deed:</span>
-                      <HashDisplay hash={property.documents[0]?.sha256Hash || '0x...'} truncateLength={4} />
+                      <span className="text-slate-400">Metadata hash:</span>
+                      <HashDisplay hash={raw?.metadata_hash || ''} truncateLength={4} />
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-400">IPFS Root CID:</span>
-                      <span className="truncate max-w-[150px]">{property.documents[0]?.ipfsCid || 'bafy...'}</span>
+                      <span className="text-slate-400">Registry key:</span>
+                      <HashDisplay hash={raw?.blockchain_property_id || ''} truncateLength={4} />
                     </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Registration tx:</span>
+                      <TxLink hash={raw?.transaction_hash} />
+                    </div>
+                    {raw?.boundary_hash && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Boundary hash:</span>
+                        <HashDisplay hash={raw.boundary_hash} truncateLength={4} />
+                      </div>
+                    )}
+                    {raw?.attestation_uid && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">EAS attestation:</span>
+                        <HashDisplay hash={raw.attestation_uid} truncateLength={4} />
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

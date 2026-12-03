@@ -5,16 +5,18 @@ import { useWallet } from '../../context/WalletContext';
 import { walletService } from '../../services/blockchain/walletService';
 import { propertyService } from '../../services/blockchain/propertyService';
 import { IPFSService } from '../../services/ipfs/ipfsService';
-import type { Property, PropertyDocument, DocumentType } from '../../types';
+
 import { Card, CardHeader, CardContent, CardFooter } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
-import { FileUpload, type UploadedFileInfo } from '../../components/ui/FileUpload';
 import { HashDisplay } from '../../components/ui/HashDisplay';
 import { AddressDisplay } from '../../components/ui/AddressDisplay';
 import { ExplorerLink } from '../../components/ui/ExplorerLink';
 import { APP_CONFIG } from '../../constants';
+import { ParcelDrawMap } from '../../components/map/ParcelMap';
+import { DocumentsPanel } from '../../components/property/DocumentsPanel';
+import { propertiesApi, type ApiDocument, type GeoJSONPolygon } from '../../services/api/tokenestate';
 import {
   CheckCircle2,
   Loader2,
@@ -61,8 +63,9 @@ export const PropertyRegisterPage: React.FC = () => {
     }
   }, [user?.wallet_address]);
 
-  const [documents, setDocuments] = useState<PropertyDocument[]>([]);
-  const [selectedDocType, setSelectedDocType] = useState<DocumentType>('Sale Deed');
+  const [boundary, setBoundary] = useState<GeoJSONPolygon | null>(null);
+  const [ulpin, setUlpin] = useState('');
+  const [uploadedDocs, setUploadedDocs] = useState<ApiDocument[]>([]);
 
   // Step 5 Blockchain execution state
   const [txState, setTxState] = useState<{
@@ -72,20 +75,6 @@ export const PropertyRegisterPage: React.FC = () => {
     newPropertyId?: string;
     error?: string;
   }>({ status: 'idle' });
-
-  const handleDocumentProcessed = (info: UploadedFileInfo) => {
-    const newDoc: PropertyDocument = {
-      id: `DOC-${Date.now().toString().slice(-4)}`,
-      name: info.name,
-      type: selectedDocType,
-      ipfsCid: info.ipfsCid,
-      sha256Hash: info.sha256Hash,
-      fileSize: info.size,
-      uploadDate: new Date().toISOString().split('T')[0],
-      verificationStatus: 'pending',
-    };
-    setDocuments(prev => [...prev, newDoc]);
-  };
 
   const walletMatchesAccount =
     Boolean(wallet.isConnected && wallet.address && user?.wallet_address) &&
@@ -155,18 +144,9 @@ export const PropertyRegisterPage: React.FC = () => {
         valuationInINR: Number(formData.valuationInINR),
         valuationInMATIC: Number(formData.valuationInMATIC),
         image: '/src/assets/images/property_pune_villa_1790929193894.jpg',
-        documents: documents.length > 0 ? documents : [
-          {
-            id: 'DOC-NEW-1',
-            name: 'Registered Preliminary Title Deed',
-            type: 'Sale Deed',
-            ipfsCid: 'bafybeicg2k3p4z6bcvx7j7w55w2t6n4f8x5z9a2q3r5t8y7u4i3o2p1m0',
-            sha256Hash: '0x7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069',
-            fileSize: '4.2 MB',
-            uploadDate: new Date().toISOString().split('T')[0],
-            verificationStatus: 'pending',
-          }
-        ],
+        documents: [],
+        boundaryGeojson: boundary || undefined,
+        ulpin: ulpin.trim() ? ulpin.trim().toUpperCase() : undefined,
         walletSignature,
         signatureMessage,
       });
@@ -188,7 +168,7 @@ export const PropertyRegisterPage: React.FC = () => {
   const stepsHeader = [
     { num: 1, title: 'Parcel Details', icon: <Building className="w-4 h-4" /> },
     { num: 2, title: 'Title & Ownership', icon: <UserCheck className="w-4 h-4" /> },
-    { num: 3, title: 'Cadastral Deeds (IPFS)', icon: <FileText className="w-4 h-4" /> },
+    { num: 3, title: 'Parcel Boundary', icon: <FileText className="w-4 h-4" /> },
     { num: 4, title: 'Review Dossier', icon: <FileCheck2 className="w-4 h-4" /> },
     { num: 5, title: 'Blockchain Anchor', icon: <ShieldCheck className="w-4 h-4" /> },
   ];
@@ -424,7 +404,7 @@ export const PropertyRegisterPage: React.FC = () => {
               onClick={() => setCurrentStep(3)}
               rightIcon={<ArrowRight className="w-4 h-4" />}
             >
-              Proceed to Document Upload
+              Proceed to Parcel Boundary
             </Button>
           </CardFooter>
         </Card>
@@ -434,60 +414,22 @@ export const PropertyRegisterPage: React.FC = () => {
       {currentStep === 3 && (
         <Card>
           <CardHeader
-            title="Step 3: Cadastral Deeds & IPFS Document Anchoring"
-            subtitle="Upload original stamped deeds, survey maps, and NOCs. Cryptographic SHA-256 hashes are computed locally."
+            title="Step 3: Parcel Boundary & ULPIN"
+            subtitle="Draw the parcel on the map. The boundary is checked for overlaps with registered parcels and its hash is anchored with the record. Documents are uploaded after registration."
           />
-          <CardContent className="space-y-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Select
-                label="Document Classification"
-                value={selectedDocType}
-                onChange={e => setSelectedDocType(e.target.value as DocumentType)}
-                options={[
-                  { value: 'Sale Deed', label: 'Sale Deed (Registered)' },
-                  { value: 'Survey Map', label: 'Cadastral Survey Map' },
-                  { value: 'Tax Receipt', label: 'Property Tax Receipt / Assessment' },
-                  { value: 'Mutation Certificate', label: 'Mutation Certificate (7/12)' },
-                  { value: 'NOC', label: 'No Objection Certificate (NOC)' },
-                  { value: 'Identity Proof', label: 'Owner Identity Proof' },
-                ]}
-              />
-            </div>
-
-            <FileUpload
-              onFileProcessed={handleDocumentProcessed}
-              documentType={selectedDocType}
+          <CardContent className="space-y-4">
+            <ParcelDrawMap value={boundary} onChange={setBoundary} center={[Number(formData.lat), Number(formData.lng)]} />
+            <Input
+              label="ULPIN / Bhu-Aadhaar (optional, 14 characters)"
+              value={ulpin}
+              maxLength={14}
+              onChange={(e) => setUlpin(e.target.value.replace(/[^A-Za-z0-9]/g, ''))}
+              placeholder="e.g. MH12AB34CD56EF"
             />
-
-            {documents.length > 0 && (
-              <div className="space-y-2 pt-2">
-                <h4 className="text-xs font-semibold text-slate-900">
-                  Ready to Pin on IPFS ({documents.length})
-                </h4>
-                <div className="space-y-2">
-                  {documents.map((doc, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                    >
-                      <div>
-                        <span className="font-semibold text-slate-900">{doc.name}</span>
-                        <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
-                          <span className="bg-slate-200 text-slate-700 px-1.5 py-0.2 rounded">{doc.type}</span>
-                          <span>·</span>
-                          <span className="font-mono">{doc.ipfsCid.slice(0, 16)}...</span>
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <span className="font-mono text-[11px] text-slate-600 block">
-                          SHA: {doc.sha256Hash.slice(0, 12)}...
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            {ulpin && ulpin.length !== 14 && <p className="text-xs text-amber-700">A ULPIN has exactly 14 letters and digits.</p>}
+            <p className="text-xs text-slate-500">
+              Boundary is optional but recommended: parcels without one cannot be checked for overlapping claims.
+            </p>
           </CardContent>
           <CardFooter>
             <Button variant="outline" onClick={() => setCurrentStep(2)} leftIcon={<ArrowLeft className="w-4 h-4" />}>
@@ -534,8 +476,8 @@ export const PropertyRegisterPage: React.FC = () => {
                 <AddressDisplay address={formData.ownerWallet} truncateLength={6} />
               </div>
               <div>
-                <span className="text-slate-400 block mb-1">Attached Documents</span>
-                <span className="font-semibold text-slate-900">{documents.length || 1} Deeds Prepared</span>
+                <span className="text-slate-400 block mb-1">Parcel Boundary</span>
+                <span className="font-semibold text-slate-900">{boundary ? `Boundary mapped (${boundary.coordinates[0].length - 1} vertices)` : 'No boundary drawn'}{ulpin ? ` · ULPIN ${ulpin.toUpperCase()}` : ''}</span>
               </div>
             </div>
 
@@ -616,6 +558,20 @@ export const PropertyRegisterPage: React.FC = () => {
                     <span className="text-slate-500">Status:</span>
                     <span className="text-emerald-700 font-semibold">Pending Government Review</span>
                   </div>
+                </div>
+              )}
+              {txState.status === 'confirmed' && txState.newPropertyId && (
+                <div className="pt-4">
+                  <p className="text-xs text-slate-600 mb-2">
+                    Next: upload the sale deed and 7/12 extract. Each file is forensically analysed and reviewed by an officer, who anchors it on-chain.
+                  </p>
+                  <DocumentsPanel
+                    propertyId={txState.newPropertyId}
+                    documents={uploadedDocs}
+                    canUpload
+                    canReview={false}
+                    onChange={() => propertiesApi.documents(txState.newPropertyId!).then(setUploadedDocs).catch(() => undefined)}
+                  />
                 </div>
               )}
             </div>

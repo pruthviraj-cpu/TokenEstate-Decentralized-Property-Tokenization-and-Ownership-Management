@@ -6,7 +6,9 @@
     "compile": "hardhat compile",
     "node": "hardhat node",
     "deploy:local": "hardhat run scripts/deploy.ts --network localhost",
-    "deploy:amoy": "hardhat run scripts/deploy.ts --network polygonAmoy"
+    "deploy:amoy": "hardhat run scripts/deploy.ts --network polygonAmoy",
+    "export-abis": "hardhat run scripts/abi-export.ts",
+    "coverage": "hardhat coverage"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox": "^6.1.0",

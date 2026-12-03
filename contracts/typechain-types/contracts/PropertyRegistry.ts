@@ -50,29 +50,45 @@ export declare namespace PropertyRegistry {
 export interface PropertyRegistryInterface extends Interface {
   getFunction(
     nameOrSignature:
+      | "CONVEYANCER_ROLE"
       | "DEFAULT_ADMIN_ROLE"
+      | "OFFICER_ROLE"
       | "REGISTRAR_ROLE"
       | "getProperty"
       | "getRoleAdmin"
       | "grantRole"
       | "hasRole"
+      | "ownerOf"
       | "propertyExists"
       | "registerProperty"
       | "renounceRole"
       | "revokeRole"
+      | "setStatus"
+      | "statusOf"
       | "supportsInterface"
+      | "updateOwner"
   ): FunctionFragment;
 
   getEvent(
     nameOrSignatureOrTopic:
+      | "OwnershipUpdated"
       | "PropertyRegistered"
+      | "PropertyStatusChanged"
       | "RoleAdminChanged"
       | "RoleGranted"
       | "RoleRevoked"
   ): EventFragment;
 
   encodeFunctionData(
+    functionFragment: "CONVEYANCER_ROLE",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
     functionFragment: "DEFAULT_ADMIN_ROLE",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "OFFICER_ROLE",
     values?: undefined
   ): string;
   encodeFunctionData(
@@ -95,6 +111,7 @@ export interface PropertyRegistryInterface extends Interface {
     functionFragment: "hasRole",
     values: [BytesLike, AddressLike]
   ): string;
+  encodeFunctionData(functionFragment: "ownerOf", values: [BytesLike]): string;
   encodeFunctionData(
     functionFragment: "propertyExists",
     values: [BytesLike]
@@ -112,12 +129,29 @@ export interface PropertyRegistryInterface extends Interface {
     values: [BytesLike, AddressLike]
   ): string;
   encodeFunctionData(
+    functionFragment: "setStatus",
+    values: [BytesLike, BigNumberish]
+  ): string;
+  encodeFunctionData(functionFragment: "statusOf", values: [BytesLike]): string;
+  encodeFunctionData(
     functionFragment: "supportsInterface",
     values: [BytesLike]
   ): string;
+  encodeFunctionData(
+    functionFragment: "updateOwner",
+    values: [BytesLike, AddressLike]
+  ): string;
 
   decodeFunctionResult(
+    functionFragment: "CONVEYANCER_ROLE",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "DEFAULT_ADMIN_ROLE",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "OFFICER_ROLE",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -134,6 +168,7 @@ export interface PropertyRegistryInterface extends Interface {
   ): Result;
   decodeFunctionResult(functionFragment: "grantRole", data: BytesLike): Result;
   decodeFunctionResult(functionFragment: "hasRole", data: BytesLike): Result;
+  decodeFunctionResult(functionFragment: "ownerOf", data: BytesLike): Result;
   decodeFunctionResult(
     functionFragment: "propertyExists",
     data: BytesLike
@@ -147,10 +182,34 @@ export interface PropertyRegistryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(functionFragment: "revokeRole", data: BytesLike): Result;
+  decodeFunctionResult(functionFragment: "setStatus", data: BytesLike): Result;
+  decodeFunctionResult(functionFragment: "statusOf", data: BytesLike): Result;
   decodeFunctionResult(
     functionFragment: "supportsInterface",
     data: BytesLike
   ): Result;
+  decodeFunctionResult(
+    functionFragment: "updateOwner",
+    data: BytesLike
+  ): Result;
+}
+
+export namespace OwnershipUpdatedEvent {
+  export type InputTuple = [
+    propertyId: BytesLike,
+    from: AddressLike,
+    to: AddressLike
+  ];
+  export type OutputTuple = [propertyId: string, from: string, to: string];
+  export interface OutputObject {
+    propertyId: string;
+    from: string;
+    to: string;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
 }
 
 export namespace PropertyRegisteredEvent {
@@ -171,6 +230,31 @@ export namespace PropertyRegisteredEvent {
     owner: string;
     metadataHash: string;
     registeredAt: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace PropertyStatusChangedEvent {
+  export type InputTuple = [
+    propertyId: BytesLike,
+    from: BigNumberish,
+    to: BigNumberish,
+    by: AddressLike
+  ];
+  export type OutputTuple = [
+    propertyId: string,
+    from: bigint,
+    to: bigint,
+    by: string
+  ];
+  export interface OutputObject {
+    propertyId: string;
+    from: bigint;
+    to: bigint;
+    by: string;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
   export type Filter = TypedDeferredTopicFilter<Event>;
@@ -279,7 +363,11 @@ export interface PropertyRegistry extends BaseContract {
     event?: TCEvent
   ): Promise<this>;
 
+  CONVEYANCER_ROLE: TypedContractMethod<[], [string], "view">;
+
   DEFAULT_ADMIN_ROLE: TypedContractMethod<[], [string], "view">;
+
+  OFFICER_ROLE: TypedContractMethod<[], [string], "view">;
 
   REGISTRAR_ROLE: TypedContractMethod<[], [string], "view">;
 
@@ -302,6 +390,8 @@ export interface PropertyRegistry extends BaseContract {
     [boolean],
     "view"
   >;
+
+  ownerOf: TypedContractMethod<[propertyId: BytesLike], [string], "view">;
 
   propertyExists: TypedContractMethod<
     [propertyId: BytesLike],
@@ -327,10 +417,24 @@ export interface PropertyRegistry extends BaseContract {
     "nonpayable"
   >;
 
+  setStatus: TypedContractMethod<
+    [propertyId: BytesLike, newStatus: BigNumberish],
+    [void],
+    "nonpayable"
+  >;
+
+  statusOf: TypedContractMethod<[propertyId: BytesLike], [bigint], "view">;
+
   supportsInterface: TypedContractMethod<
     [interfaceId: BytesLike],
     [boolean],
     "view"
+  >;
+
+  updateOwner: TypedContractMethod<
+    [propertyId: BytesLike, newOwner: AddressLike],
+    [void],
+    "nonpayable"
   >;
 
   getFunction<T extends ContractMethod = ContractMethod>(
@@ -338,7 +442,13 @@ export interface PropertyRegistry extends BaseContract {
   ): T;
 
   getFunction(
+    nameOrSignature: "CONVEYANCER_ROLE"
+  ): TypedContractMethod<[], [string], "view">;
+  getFunction(
     nameOrSignature: "DEFAULT_ADMIN_ROLE"
+  ): TypedContractMethod<[], [string], "view">;
+  getFunction(
+    nameOrSignature: "OFFICER_ROLE"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
     nameOrSignature: "REGISTRAR_ROLE"
@@ -368,6 +478,9 @@ export interface PropertyRegistry extends BaseContract {
     "view"
   >;
   getFunction(
+    nameOrSignature: "ownerOf"
+  ): TypedContractMethod<[propertyId: BytesLike], [string], "view">;
+  getFunction(
     nameOrSignature: "propertyExists"
   ): TypedContractMethod<[propertyId: BytesLike], [boolean], "view">;
   getFunction(
@@ -392,15 +505,46 @@ export interface PropertyRegistry extends BaseContract {
     "nonpayable"
   >;
   getFunction(
+    nameOrSignature: "setStatus"
+  ): TypedContractMethod<
+    [propertyId: BytesLike, newStatus: BigNumberish],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
+    nameOrSignature: "statusOf"
+  ): TypedContractMethod<[propertyId: BytesLike], [bigint], "view">;
+  getFunction(
     nameOrSignature: "supportsInterface"
   ): TypedContractMethod<[interfaceId: BytesLike], [boolean], "view">;
+  getFunction(
+    nameOrSignature: "updateOwner"
+  ): TypedContractMethod<
+    [propertyId: BytesLike, newOwner: AddressLike],
+    [void],
+    "nonpayable"
+  >;
 
+  getEvent(
+    key: "OwnershipUpdated"
+  ): TypedContractEvent<
+    OwnershipUpdatedEvent.InputTuple,
+    OwnershipUpdatedEvent.OutputTuple,
+    OwnershipUpdatedEvent.OutputObject
+  >;
   getEvent(
     key: "PropertyRegistered"
   ): TypedContractEvent<
     PropertyRegisteredEvent.InputTuple,
     PropertyRegisteredEvent.OutputTuple,
     PropertyRegisteredEvent.OutputObject
+  >;
+  getEvent(
+    key: "PropertyStatusChanged"
+  ): TypedContractEvent<
+    PropertyStatusChangedEvent.InputTuple,
+    PropertyStatusChangedEvent.OutputTuple,
+    PropertyStatusChangedEvent.OutputObject
   >;
   getEvent(
     key: "RoleAdminChanged"
@@ -425,6 +569,17 @@ export interface PropertyRegistry extends BaseContract {
   >;
 
   filters: {
+    "OwnershipUpdated(bytes32,address,address)": TypedContractEvent<
+      OwnershipUpdatedEvent.InputTuple,
+      OwnershipUpdatedEvent.OutputTuple,
+      OwnershipUpdatedEvent.OutputObject
+    >;
+    OwnershipUpdated: TypedContractEvent<
+      OwnershipUpdatedEvent.InputTuple,
+      OwnershipUpdatedEvent.OutputTuple,
+      OwnershipUpdatedEvent.OutputObject
+    >;
+
     "PropertyRegistered(bytes32,address,bytes32,uint256)": TypedContractEvent<
       PropertyRegisteredEvent.InputTuple,
       PropertyRegisteredEvent.OutputTuple,
@@ -434,6 +589,17 @@ export interface PropertyRegistry extends BaseContract {
       PropertyRegisteredEvent.InputTuple,
       PropertyRegisteredEvent.OutputTuple,
       PropertyRegisteredEvent.OutputObject
+    >;
+
+    "PropertyStatusChanged(bytes32,uint8,uint8,address)": TypedContractEvent<
+      PropertyStatusChangedEvent.InputTuple,
+      PropertyStatusChangedEvent.OutputTuple,
+      PropertyStatusChangedEvent.OutputObject
+    >;
+    PropertyStatusChanged: TypedContractEvent<
+      PropertyStatusChangedEvent.InputTuple,
+      PropertyStatusChangedEvent.OutputTuple,
+      PropertyStatusChangedEvent.OutputObject
     >;
 
     "RoleAdminChanged(bytes32,bytes32,bytes32)": TypedContractEvent<

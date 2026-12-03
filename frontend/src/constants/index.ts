@@ -17,11 +17,23 @@ export const APP_CONFIG = {
   },
 
   // Smart Contract Architecture
+  // Fallbacks only: the live addresses are read from the backend (/api/v1/chain/info),
+  // which loads contracts/deployments/<chainId>.json. Defaults match a fresh Hardhat deploy.
   contracts: {
     landRegistry: ENV_PROPERTY_REGISTRY,
-    propertyNFT: '0x8A791620dd6260079BF849Dc5567aDC3F2FdC318',
-    escrowManager: '0x610178dA211FEF7E417bC0e6FeD39F05609AD788',
-    auditLogger: '0xB7A5bd0345EF1Cc5E66bf61BdeC17D2461fBd968',
+    documentRegistry: import.meta.env.VITE_DOCUMENT_REGISTRY_ADDRESS || '0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512',
+    propertyNFT: import.meta.env.VITE_PROPERTY_NFT_ADDRESS || '0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0',
+    escrowManager: import.meta.env.VITE_ESCROW_MANAGER_ADDRESS || '0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9',
+    lienRegistry: import.meta.env.VITE_LIEN_REGISTRY_ADDRESS || '0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9',
+    get byName(): Record<string, string> {
+      return {
+        PropertyRegistry: this.landRegistry,
+        DocumentRegistry: this.documentRegistry,
+        PropertyTitleNFT: this.propertyNFT,
+        EscrowManager: this.escrowManager,
+        LienRegistry: this.lienRegistry,
+      };
+    },
   },
 
   ipfsGateway: 'https://ipfs.io/ipfs',

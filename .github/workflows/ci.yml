@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    name: Contracts (Hardhat)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # package-lock.json is gitignored in contracts/ and frontend/, so install from package.json
+      - run: npm install --no-audit --no-fund
+      - run: npx hardhat compile
+      - run: npx hardhat test
+      - name: ABIs exported to backend/frontend are up to date
+        run: |
+          npx hardhat run scripts/abi-export.ts
+          git diff --exit-code -- ../backend/chain/abi ../frontend/src/abi
+
+  backend:
+    name: Backend (pytest + Hardhat integration)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/tokenestate_test
+      RUN_CHAIN_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install backend dependencies (without the multi-GB torch/CLIP stack; FORENSICS_LIGHT skips it)
+        working-directory: backend
+        run: |
+          EXCL=$(uv export --no-hashes | grep -oE '^(nvidia-[a-z0-9-]+|triton|torch|torchvision|transformers)' | sort -u | sed 's/^/--no-install-package /' | tr '\n' ' ')
+          uv sync --python 3.11 $EXCL
+      - name: Start Hardhat node and deploy
+        working-directory: contracts
+        run: |
+          npm install --no-audit --no-fund
+          npx hardhat node > /tmp/hardhat.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' http://127.0.0.1:8545 && break; sleep 1; done
+          npx hardhat run scripts/deploy.ts --network localhost
+      - name: pytest
+        working-directory: backend
+        run: uv run --no-sync pytest -q
+      - name: Migrations have no drift
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/tokenestate_test
+        run: uv run --no-sync alembic check
+
+  frontend:
+    name: Frontend (typecheck, lint, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npx tsc -b
+      - run: npx oxlint src
+      - run: npm run build
